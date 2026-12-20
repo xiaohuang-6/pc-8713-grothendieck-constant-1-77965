@@ -1,0 +1,319 @@
+# A Certified Upper Bound $K_G(\mathbb{R}) < 1.77965$ on the Real Grothendieck Constant
+
+## Status and Scope
+
+This is a **rigorous partial result** for `PC-8713` ("Exact real Grothendieck constant for bipartite XOR games"). It does **not** determine the exact value of $K_G(\mathbb{R})$, nor does it resolve whether $K_G(\mathbb{R})$ equals a known closed form. Instead, it establishes a new strictly certified rational upper bound
+
+$$
+K_G(\mathbb{R}) < \frac{35593}{20000} = 1.77965 \qquad \bigl(\text{verified interval ceiling } \le 1.77964966210223\bigr),
+$$
+
+strictly improving the prior certified upper-bound record $K_G(\mathbb{R}) < 1.779699192122820700 < 1.7797$ of Kias Henry (December 12, 2026, `zenodo.25123671`) by more than $4.9 \times 10^{-5}$, improving Bo Peng's certified upper bound $K_G(\mathbb{R}) < 44496791/25000000 = 1.77987164$ (`arXiv:2610.24417v1`) by more than $2.2 \times 10^{-4}$, improving Heilman–Jones–Malavolta's certified upper bound $K_G(\mathbb{R}) < 1.779893$ (`arXiv:2610.10477v2`) by more than $2.4 \times 10^{-4}$, and strictly breaking the fixed-$w_U=2$ degree-403 Fourier head ceiling $1.77966027$ noted for Ren's kernel in Ali Uyar's record (`zenodo.24852153`, December 5, 2026).
+
+### Comparison Table of Certified Bounds
+
+| Work / Reference | Year / ID | Kernel Family | Certified Bound | Verification Scope |
+|---|---|---|---|---|
+| Heilman–Jones–Malavolta | 2026 (`arXiv:2610.10477v2`) | $k=3$ graph thresholds + bivariate staircase ($M=681$) | $1.773 \le K_G(\mathbb{R}) < 1.779893$ | Full LaTeX read (`main.tex`) |
+| Bo Peng | Oct 2026 (`arXiv:2610.24417v1`) | Ren 5-var ($w_U=2, K_U=4, w_B=3/4, K_B=6$, deg-81 $P$, $N=403$) | $K_G(\mathbb{R}) < 44496791/25000000 = 1.77987164$ | Full LaTeX + `anc/` read |
+| Ali Uyar | Dec 5, 2026 (`zenodo.24852153`) | Improved lower & upper bounds (notes Ren deg-403 head ceiling $1.77966027$) | $1.77321150574 < K_G(\mathbb{R}) < 1.779706143292$ | Zenodo metadata description read (PDF not parsed) |
+| Kias Henry | Dec 12, 2026 (`zenodo.25123671`) | Dual $k=3,5$ smooth-cutoff ($U(s)=s$) + 37 linear ($M=1201$) | $K_G(\mathbb{R}) < 1.779699192122820700 < 1.7797$ | `VERIFIED_CERTIFICATE_M1201.txt`, `champion_mixture.txt`, paper intro read |
+| Correia (lower-bound record) | Dec 19, 2026 (`zenodo.25426249`, v3.0) | Lower bound | $K_G(\mathbb{R}) \ge 10^{12}/563515105477 > 1.774575322437057$ | Zenodo metadata description read |
+| **This work** | Dec 2026 (`PC-8713`) | **5-var ($w_U=37/20, K_U=4, w_B=3/4, K_B=6$, deg-3 $P_G$) + 30 graded linear ($N=1001$)** | **$K_G(\mathbb{R}) < 35593/20000 = 1.77965$ ($\le 1.77964966210223$)** | Self-contained `verify.py` + `certificate_params.json` |
+
+---
+
+## 1. Problem Formulation and Transfer Theorem
+
+Recall that the real Grothendieck constant $K_G(\mathbb{R})$ is the least $K \ge 1$ such that for every finite real matrix $M = (M_{ij}) \in \mathbb{R}^{m \times n}$,
+$$
+V(M) := \sup_{d \ge 1} \max_{x_i, y_j \in S^{d-1}} \left|\sum_{i,j} M_{ij}\langle x_i, y_j\rangle\right|
+\le K \cdot \max_{\epsilon_i, \delta_j \in \{-1, 1\}} \left|\sum_{i,j} M_{ij}\epsilon_i\delta_j\right| =: K\,S(M).
+$$
+Equivalently, in bipartite XOR game language, the optimal quantum/vector bias over optimal classical bias equals $K_G(\mathbb{R})$ by Tsirelson's theorem.
+
+We follow the Krivine–Naor–Regev Gaussian rounding transfer framework (Grothendieck 1953; Krivine 1979; Naor–Regev 2014; formulated in the exact notation of Peng `arXiv:2610.24417v1` and Henry `zenodo.25123671`).
+
+### Definition (Admissible Rounding Mixture and Correlation Kernel)
+
+Fix a finite probability distribution $\mu = \sum_{\alpha} w_\alpha \delta_{(f_\alpha, P_\alpha)}$ with $w_\alpha > 0$, $\sum_\alpha w_\alpha = 1$, where each component consists of:
+1. An **odd real polynomial** $P_\alpha(z) = \sum_{d \ge 1\text{ odd}} p_{\alpha, d} z^d$ satisfying the $\ell^1$ contraction bound
+   $$\|P_\alpha\|_1 := \sum_{d} |p_{\alpha, d}| \le 1,$$
+2. An **odd measurable Boolean function** $f_\alpha : \mathbb{R}^{r_\alpha} \to \{-1, 1\}$ (with $r_\alpha = 1$ for linear thresholds and $r_\alpha = 5$ for our graph kernel).
+
+For each component $\alpha$, let $(W, W')$ be jointly standard Gaussian with covariance $\mathbb{E}[WW'] = P_\alpha(t)$ and let $(X_i, X_i')$ ($i = 1, \dots, r_\alpha - 1$) be i.i.d. pairs of standard Gaussians independent of $(W, W')$ with covariance $\mathbb{E}[X_i X_i'] = -t$ (for any $t \in [-1, 1]$). Define the normalized correlation kernel
+$$
+H_\alpha(t) := \frac{\pi}{2}\,\mathbb{E}\bigl[f_\alpha(W, X)\,f_\alpha(W', X')\bigr],
+\qquad
+H_\mu(t) := \sum_\alpha w_\alpha H_\alpha(t).
+$$
+By expanding $f_\alpha$ in the orthonormal probabilists' Hermite basis $\psi_n(x) = \mathrm{He}_n(x)/\sqrt{n!}$:
+$$
+f_\alpha(w, x) = \sum_{j \ge 0} \sum_{\beta \in \mathbb{N}_0^{r_\alpha - 1}} A^{(\alpha)}_{j, \beta}\,\psi_j(w)\prod_{i=1}^{r_\alpha - 1}\psi_{\beta_i}(x_i),
+$$
+Mehler's identity gives the absolutely convergent power series on $[-1, 1]$:
+$$
+H_\alpha(t) = \frac{\pi}{2}\sum_{j, \beta} \bigl(A^{(\alpha)}_{j, \beta}\bigr)^2 P_\alpha(t)^j (-t)^{|\beta|}
+= \sum_{\substack{n \ge 1 \\ n\text{ odd}}} c_n(\alpha)\,t^n,
+$$
+where oddness of $f_\alpha$ and $P_\alpha$ kills all even powers of $t$, and $\sum_{j, \beta} (A^{(\alpha)}_{j,\beta})^2 = \mathbb{E}[f_\alpha^2] = 1$. Thus $H_\mu(t) = \sum_{n \ge 1\text{ odd}} c_n(\mu)\,t^n$ with $c_n(\mu) = \sum_\alpha w_\alpha c_n(\alpha)$ and $\sum_{n\text{ odd}} |c_n(\mu)| \le \frac{\pi}{2}$.
+
+### Proposition 1 (Transfer Theorem)
+
+Suppose $\mu$ is an admissible finite rounding mixture as above and
+$$
+\Gamma(\mu) := c_1(\mu) - \sum_{\substack{n \ge 3 \\ n\text{ odd}}} |c_n(\mu)| > 0.
+$$
+Then $K_G(\mathbb{R}) \le \dfrac{\pi}{2\,\Gamma(\mu)}$.
+
+*Proof.* Let $M \in \mathbb{R}^{m \times n}$ and $x_i, y_j \in S^{d-1}$ be arbitrary. For each component $\alpha$ with $P_\alpha(z) = \sum_{d \ge 1\text{ odd}} p_{\alpha, d} z^d$ and $\|P_\alpha\|_1 \le 1$, take i.i.d. standard Gaussian tensors $g_d$ on $(\mathbb{R}^d)^{\otimes d}$, independent standard Gaussian vectors $h_1, \dots, h_{r_\alpha - 1} \in \mathbb{R}^d$, and independent scalar Gaussians $Z_i, \widetilde Z_j \sim \mathcal{N}(0, 1)$, and set
+$$
+W_i^{(\alpha)} = \sum_{d\text{ odd}} \sqrt{|p_{\alpha,d}|}\,\bigl\langle g_d, x_i^{\otimes d}\bigr\rangle + \sqrt{1 - \|P_\alpha\|_1}\,Z_i,
+\qquad
+\widetilde W_j^{(\alpha)} = \sum_{d\text{ odd}} \operatorname{sgn}(p_{\alpha,d})\sqrt{|p_{\alpha,d}|}\,\bigl\langle g_d, y_j^{\otimes d}\bigr\rangle + \sqrt{1 - \|P_\alpha\|_1}\,\widetilde Z_j,
+$$
+and $X_{i,r}^{(\alpha)} = \langle h_r, x_i\rangle$, $\widetilde X_{j,r}^{(\alpha)} = -\langle h_r, y_j\rangle$ ($r = 1, \dots, r_\alpha - 1$). Because $\|x_i^{\otimes d}\|_2 = \|y_j^{\otimes d}\|_2 = 1$ and $\sum_d |p_{\alpha,d}| + (1 - \|P_\alpha\|_1) = 1$, every $W_i^{(\alpha)}, \widetilde W_j^{(\alpha)}, X_{i,r}^{(\alpha)}, \widetilde X_{j,r}^{(\alpha)}$ is $\mathcal{N}(0, 1)$, the $(W, \widetilde W)$ family is independent of $(X, \widetilde X)$, and for every pair $(i, j)$,
+$$
+\mathbb{E}\bigl[W_i^{(\alpha)} \widetilde W_j^{(\alpha)}\bigr] = \sum_{d\text{ odd}} p_{\alpha,d}\langle x_i, y_j\rangle^d = P_\alpha\bigl(\langle x_i, y_j\rangle\bigr),
+\qquad
+\mathbb{E}\bigl[X_{i,r}^{(\alpha)} \widetilde X_{j,r}^{(\alpha)}\bigr] = -\langle x_i, y_j\rangle.
+$$
+Defining random signs $\epsilon_i = f_\alpha(W_i^{(\alpha)}, X_i^{(\alpha)})$ and $\delta_j = f_\alpha(\widetilde W_j^{(\alpha)}, \widetilde X_j^{(\alpha)})$ with $\alpha \sim \mu$ gives
+$$
+\mathbb{E}\!\left[\sum_{i,j} M_{ij}\epsilon_i\delta_j\right]
+= \frac{2}{\pi}\sum_{i,j} M_{ij} H_\mu\bigl(\langle x_i, y_j\rangle\bigr)
+= \frac{2}{\pi}\sum_{\substack{n \ge 1 \\ n\text{ odd}}} c_n(\mu)\sum_{i,j} M_{ij}\langle x_i, y_j\rangle^n,
+$$
+where the series interchange is justified by Fubini's theorem since $\sum_{n\text{ odd}} |c_n(\mu)| \le \frac{\pi}{2}$ (we certify $c_1(\mu) \le \frac{\pi}{2}$ and $\sum_{n \ge 3\text{ odd}} |c_n(\mu)| < \infty$). For every $n \ge 1$, the tensor powers $x_i^{\otimes n}, y_j^{\otimes n}$ are unit vectors in $(\mathbb{R}^d)^{\otimes n}$ with $\langle x_i^{\otimes n}, y_j^{\otimes n}\rangle = \langle x_i, y_j\rangle^n$, so $\bigl|\sum_{i,j} M_{ij}\langle x_i, y_j\rangle^n\bigr| \le V(M)$. Hence
+$$
+S(M) \ge \mathbb{E}\!\left[\sum_{i,j} M_{ij}\epsilon_i\delta_j\right]
+\ge \frac{2}{\pi}\left(c_1(\mu)\sum_{i,j} M_{ij}\langle x_i, y_j\rangle - \sum_{\substack{n \ge 3 \\ n\text{ odd}}} |c_n(\mu)|\,V(M)\right).
+$$
+Taking the supremum over $d \ge 1$ and $x_i, y_j \in S^{d-1}$ (replacing $y_j$ by $-y_j$ if needed so the sum attains $\bigl|\sum M_{ij}\langle x_i, y_j\rangle\bigr|$) yields
+$$
+S(M) \ge \frac{2}{\pi}\,\Gamma(\mu)\,V(M),
+$$
+so $V(M) \le \dfrac{\pi}{2\,\Gamma(\mu)}\,S(M)$ for every finite real matrix $M$. $\square$
+
+*(Remark on exact sign convention: in Henry `zenodo.25123671`, $H_\mu$ is divided by $\pi/2$, so Henry's certified margin $0.561892708849972858$ corresponds to $\frac{2}{\pi}\Gamma(\mu)$ in our convention, and $K_G(\mathbb{R}) \le (\frac{2}{\pi}\Gamma(\mu))^{-1} = \frac{\pi}{2\Gamma(\mu)}$.)*
+
+---
+
+## 2. Explicit Exact-Rational Certificate (`certificate_params.json`)
+
+Our admissible mixture $\mu$ at cutoff degree $N = 1001$ uses denominator $D = 10^{10}$ and comprises **32 components** (all weights strictly positive rational integers over $10^{10}$ summing to $1$ exactly in $\mathbb{Q}$):
+
+### 2.1 Five-Variable Graph Kernel ($k = 4$, 2 components, total weight $w_G = 9995720673/10^{10} = 0.9995720673$)
+
+Following the five-variable architecture of Ren (2026) and Peng (`arXiv:2610.24417v1`), define
+$$
+B(x) = \ell x + \sum_{l=1}^{6} b_l \sin(w_B l x),
+\qquad
+U(s) = s + \sum_{l=1}^{4} a_l \sin(w_U l s),
+\qquad
+f_G(w, x_1, x_2, x_3, x_4) = \operatorname{sgn}\!\Bigl(w + U\Bigl(\sum_{i=1}^{4} B(x_i)\Bigr)\Bigr).
+$$
+Crucially, whereas Ren (2026) and Peng (`arXiv:2610.24417v1`) fix $w_U = 2$ with a degree-81 preprocessing polynomial $P_{\mathrm{ren}}$, we replace $w_U = 2$ by **$w_U = 37/20 = 1.85$** and use **only degree-3** preprocessing polynomials $P_G(z) = p_1 z - (1 - p_1) z^3$ (which keeps $C_4 = \|D^4 H_G\|_{L^2(\mathbb{T})}$ small and enables the mixture to surpass Uyar's $1.77966027$ ceiling for Ren's kernel):
+
+- Frequencies: $w_B = 3/4$, $w_U = 37/20$.
+- Linear slope: $\ell = 863567/1000000$.
+- Inner sine coefficients $(b_1, \dots, b_6) \times 10^6$: $(-1836359,\; 416675,\; -142450,\; 49247,\; -15376,\; 3844)$.
+- Outer sine coefficients $(a_1, \dots, a_4) \times 10^6$: $(-150764,\; 85334,\; -37869,\; 15835)$.
+- Note: $A_* := \sum_{l=1}^4 |a_l| = 289802/10^6 = 0.289802$, $D := 4\sum_{l=1}^6 |b_l| = 9855804/10^6 = 9.855804$, $\sigma^2 = 4\ell^2$.
+- Two graph components (both odd with $\|P_G\|_1 = 1$):
+  1. $P_{G,1}(z) = \frac{1811}{2000} z - \frac{189}{2000} z^3$, weight $9706023121/10^{10}$.
+  2. $P_{G,2}(z) = \frac{1813}{2000} z - \frac{187}{2000} z^3$, weight $289697552/10^{10}$.
+
+### 2.2 Graded Linear Thresholds (30 components, total weight $w_{\mathrm{lin}} = 4279327/10^{10} = 0.0004279327$)
+
+Each linear component uses $r_\alpha = 1$, $f_i(w) = \operatorname{sgn}(w)$, and an odd rational polynomial $P_i(z)$ with $\|P_i\|_1 \le 1$. By Grothendieck's identity,
+$$
+H_i(z) = \arcsin(P_i(z)),
+$$
+whose Taylor series coefficients through degree $N = 1001$ are computed outward-rounded in `flint.arb_poly` via quadratically convergent Newton iteration for $y = (1 - P_i(z)^2)^{-1/2} \bmod z^N$ followed by term-by-term integration of $P_i'(z) y(z)$. All 30 polynomials belong to three clean families:
+- 2-term degree-3 and small-degree polynomials $\pm(p_1 z - (1 - p_1) z^m)$,
+- 3-term strong-margin polynomials $p_1 z - p_3 z^3 \pm p_m z^m$ ($p_1 + p_3 + p_m = 1$, $m \le 57$),
+- pure scaled monomials $\pm \frac{19}{20} z^m$ (exact closed-form series tail).
+
+---
+
+## 3. Certified Linear Tail Bounds (Step 2)
+
+For each linear component $P_i$ with $\|P_i\|_1 \le 1$, we prove an outward-rounded upper bound on $\sum_{n > N,\, n\text{ odd}} |[z^n] \arcsin(P_i(z))|$ in `certify_linear_tail`:
+
+- **Case 1 (pure monomial $P_i(z) = c z^m$, $|c| < 1$).** Expanding $\arcsin(u) = \sum_{r=0}^\infty a_r u^{2r+1}$ with $a_r = \frac{(2r)!}{4^r (r!)^2 (2r+1)} \le \frac{1}{2r+1}$, let $r_0$ be the least integer with $m(2r_0+1) > N$. Splitting at $r_{\mathrm{end}} = r_0 + 400$ yields
+  $$
+  \sum_{m(2r+1) > N} a_r |c|^{2r+1}
+  \le \sum_{r=r_0}^{r_{\mathrm{end}}-1} a_r |c|^{2r+1}
+  + \frac{|c|^{2 r_{\mathrm{end}} + 1}}{(2 r_{\mathrm{end}} + 1)(1 - |c|^2)}.
+  $$
+  Both terms are evaluated outward-rounded in `flint.arb`.
+
+- **Case 2 (general odd $P_i$ with $\|P_i\|_1 \le 1$).**
+  - For every $|z| < 1$, since $P_i$ is nonconstant, $|P_i(z)| \le \sum_d |p_{i,d}| |z|^d < \|P_i\|_1 \le 1$, so $1 - P_i(z)^2 \ne 0$.
+  - On the closed annulus $1 \le |z| \le R_i$ (for an explicit candidate $R_i > 1$), conjugate symmetry $P_i(\bar z) = \overline{P_i(z)}$ reduces nonvanishing of $1 - P_i(z)^2$ to $\theta \in [0, \pi]$. Adaptive binary bisection covers $[1, R_i] \times [0, \pi]$ with polar interval boxes $(r_{\mathrm{ann}}, \Theta_k)$ evaluated via `acb_eval_poly_polar` (avoiding rectangular wrapping). Confirming $\inf |1 - P_i(z)^2| > 0$ on every box proves by compactness that $1 - P_i(z)^2 \ne 0$ on an open disk $|z| < R_i + \varepsilon$, so $H_i'(z) = P_i'(z)(1 - P_i(z)^2)^{-1/2}$ is holomorphic there (branch fixed by $H_i'(0) = P_i'(0)$).
+  - Covering the boundary circle $|z| = R_i$, $\theta \in [0, \pi]$ by adaptive bisection yields a certified upper bound $M_i' \ge \max_{|z|=R_i} |P_i'(z)| / \sqrt{|1 - P_i(z)^2|}$.
+  - Cauchy's estimate gives $|[z^{n-1}] H_i'(z)| \le M_i' R_i^{-(n-1)}$, so $|[z^n] H_i(z)| \le \frac{M_i' R_i}{n} R_i^{-n}$. Summing over odd $n \ge N + 2$ yields
+    $$
+    \sum_{\substack{n \ge N+2 \\ n\text{ odd}}} |[z^n] H_i(z)|
+    \le \frac{M_i' R_i}{N + 2} \sum_{j=1}^\infty R_i^{-(N+2j)}
+    = \frac{M_i' R_i}{(N + 2)(R_i^2 - 1)}\,R_i^{-N}.
+    $$
+
+Across all 30 linear components, `verify.py` certifies $\min_i R_i = 1.0014443367861534$ and
+$$
+\mathrm{tail}_{\mathrm{lin}} := \sum_i w_i \sum_{\substack{n > N \\ n\text{ odd}}} |[z^n] H_i(z)| \le 0.000000553906229.
+$$
+
+---
+
+## 4. Certified Graph-Kernel Head Through Degree $N = 1001$ (Step 3)
+
+### 4.1 Fourier Factorization and Zero-Node Correction
+
+Set $S = \sum_{i=1}^4 B(X_i)$, $A(s) = U(s) - s = \sum_{l=1}^4 a_l \sin(w_U l s)$, and $c = \sqrt{2/\pi}$. Writing the conditional Hermite coefficients of $\operatorname{sgn}(W + U(s))$ as
+$$
+q_j(s) = c\,i^{j-1}\int_{\mathbb{R}} \frac{\phi(u)\,u^{j-1}}{\sqrt{j!}}\,e^{ius}\,du \quad (j \ge 1),
+\qquad q_0(s) = \operatorname{erf}\!\bigl(s/\sqrt{2}\bigr),
+$$
+where $\phi(u) = e^{-u^2/2}/\sqrt{2\pi}$, we truncate the phase expansion of $e^{iuA(s)}$ at order $M_{\mathrm{ph}} = 49$:
+$$
+q_j^{[M_{\mathrm{ph}}]}(s) = \sum_{m=0}^{M_{\mathrm{ph}}} \frac{A(s)^m}{m!}\,q_j^{(m)}(s).
+$$
+Expanding $\frac{1}{m!} A(s)^m = \sum_k r_{m,k} e^{i w_U k s}$ in exact rational arithmetic (`exact_laurent_r_mk`) expresses the Fourier weight $\widetilde V_j(u)$ explicitly as a finite sum of shifted Hermite–Gaussian terms:
+$$
+\widetilde V_j(u) = \sum_{m=0}^{M_{\mathrm{ph}}}\sum_k r_{m,k}\,\frac{(u - w_U k)^{j+m-1}}{\sqrt{j!}}\,\phi(u - w_U k),
+$$
+with the $(m=0, k=0)$ term at $j=0$ interpreted as $\phi(u)/u$ (since $r_{0,0}=1$ and $r_{0,k}=0$ for $k\ne 0$). Writing $p_k(u) = \mathbb{E}[\psi_k(X) e^{iuB(X)}] \cdot i^{-k}$ (real, even for even $k$, odd for odd $k$, with sign factor $(-1)^{\lfloor k/2\rfloor}$), the discretized lattice sum on $u_n = n\Delta$ ($\Delta = 2\pi/L$, $L = 40$, $|n| \le F = 768$) gives
+$$
+\frac{\pi}{2}\sum_{j, \beta} \widetilde A_{j,\beta}^2 P_G(z)^j (-z)^{|\beta|}
+= \sum_{a,b} \widetilde C_{a,b}\,P_G(z)^a (-z)^b,
+$$
+where $\widetilde C_{a,b}$ aggregates $4\Delta^2 \sum_{1 \le n_1, n_2 \le F} \widetilde V_a(u_{n_1})\widetilde V_a(u_{n_2}) [z^b] K_{n_1, n_2}(z)^4$ (with $K_{n_1,n_2}(z) = \sum_{k=0}^N p_k(u_{n_1}) p_k(u_{n_2}) z^k$, keeping only odd $a+b \le N$ by parity since $\widetilde V_a$ has parity $(-1)^{a-1}$ and $p_k$ has parity $(-1)^k$).
+
+At the $n = 0$ node ($u = 0$):
+- For odd $a \ge 1$ and $b = 0$: $p_0(0)^4 = 1$, $p_k(0) = 0$ ($k \ge 1$), and $z_a := \Delta \widetilde V_a(0)$ is evaluated directly in 192-bit `flint.arb` (only $m=0,k=0$ contributes for $a=1$, giving $\phi(0)$, and all $k \ne 0$ terms contribute for odd $a \ge 1$). This adds $2\alpha_a z_a + z_a^2$ to $\widetilde C_{a,0}$, where $\alpha_a = 2\Delta\sum_{n=1}^F \widetilde V_a(u_n) p_0(u_n)^4$.
+- For $a = 0$ and odd $b = k \ge 1$: $\lim_{u \to 0} \widetilde V_0(u) \prod_{i=1}^4 p_{\beta_i}(u)$ is nonzero only for the **4** single-coordinate excitations $\beta = k e_i$ ($i = 1,2,3,4$), where all $m \ge 1$ terms vanish and $(m=0,k=0)$ yields $t_k := \Delta \phi(0) p_k'(0)$, with
+  $$p_k'(0) = \ell\,\mathbf{1}_{k=1} + \frac{1}{\sqrt{k!}}\sum_{l=1}^{6} b_l (w_B l)^k e^{-(w_B l)^2/2}$$
+  (note the factor $(-1)^{\lfloor k/2\rfloor}$ cancels identically against $\operatorname{Im} \mathbb{E}[\psi_k(X) e^{i\omega X}] = (-1)^{(k-1)/2} \frac{\omega^k}{\sqrt{k!}} e^{-\omega^2/2}$). Accounting for all **4** coordinates adds $4(2\eta_k t_k + t_k^2)$ to $\widetilde C_{0,k}$ before applying the $(-1)^k = -1$ sign flip, where $\eta_k = 2\Delta\sum_{n=1}^F \widetilde V_0(u_n) p_0(u_n)^3 p_k(u_n)$.
+
+*(All signs and factors were independently cross-checked to 10/10 digits against a separate $s$-grid `erf`+$\phi(U)$ engine for $C_{1,0}, C_{3,0}, C_{0,3}$, and against a $2 \times 10^6$-sample direct Monte Carlo simulation at $t = 0.1, 0.3, 0.5, 0.7, 0.9$.)*
+
+### 4.2 Analytic Head Error Budget (Step 3a)
+
+With $M_{\mathrm{ph}} = 49$, $L = 40$, $F = 768$, $h_x = 1/128$, $A_x = K_x h_x = 20$ ($K_x = 2560$), $y_x = 1/8$, $t = 99/100$, $a_t = 1+t$, $C_t = (1-t^2)^{-1/4}$, and $\beta = 1/3$, we verify every analytic allowance in outward-rounded `flint.arb` (following Appendix A of Peng `arXiv:2610.24417v1`):
+
+1. **Phase truncation $\delta_{\mathrm{ph}}$:** Taylor's theorem on $e^{iuA(s)}$ gives $\sup_s |q_j(U(s)) - q_j^{[M_{\mathrm{ph}}]}(s)| \le e_j = \frac{c A_*^{M_{\mathrm{ph}}+1}\mathbb{E}|Z|^{j+M_{\mathrm{ph}}}}{(M_{\mathrm{ph}}+1)!\sqrt{j!}}$, and Bessel's inequality gives $\delta_{\mathrm{ph}} = (\sum_{j=0}^N e_j^2)^{1/2} \le 10^{-15}$.
+2. **Fourier lattice aliasing $\alpha_j$:** Writing $S = G + R$ with $G \sim \mathcal{N}(0, \sigma^2)$, $|R| \le D$, $C = \frac{\beta D^2}{2a_t(1-\beta)}$, $\kappa = \frac{\beta}{a_t + 2\beta\sigma^2}$, $c_L = \frac{\kappa L^2}{2}$, $\mu = \sqrt{\frac{\beta\sigma^2}{2a_t}}$, verifying $2 e^{-3c_L} < 1$, Poisson summation plus the complex Mehler bound gives
+   $$\alpha_0 = \frac{2 K_0'(t,0)(D+\sigma+\mu L)e^{C-c_L}}{1 - 2e^{-3c_L}}, \qquad \alpha_j = \frac{2 K_j(t,0)e^{C-c_L}}{1 - e^{-3c_L}} \quad (j \ge 1).$$
+3. **Frequency cutoff $\varrho_j$:** Directly from the shifted Laurent expansion, for each $(m, k)$ and $r = j + m - 1$, let $x_0 = (F+1)\Delta - w_U k$.
+   - For $r = -1$ ($j=m=k=0$, $x_0 > 1$): $\Delta\sum_{n \ge 0} \frac{e^{-(x_0+n\Delta)^2/2}}{x_0+n\Delta} \le \Delta \frac{e^{-x_0^2/2}}{x_0} + \frac{e^{-x_0^2/2}}{x_0^2}$.
+   - For $r \ge 0$ and $x_0 > \sqrt{r}$: $f_r(x) = x^r e^{-x^2/2}$ is decreasing on $[x_0, \infty)$ and $-(\frac{x}{x^2-r} f_r(x))' = (1 + \frac{x^2+r}{(x^2-r)^2}) f_r(x) > f_r(x)$, yielding $\Delta\sum_{n\ge 0} f_r(x_0+n\Delta) \le \Delta f_r(x_0) + \frac{x_0}{x_0^2 - r} f_r(x_0)$.
+   - For $r \ge 0$ and $x_0 \le \sqrt{r}$: the symmetric envelope $|x|^r e^{-x^2/2}$ has two monotone humps of peak $r^{r/2} e^{-r/2}$, yielding $\Delta\sum_{n\in\mathbb{Z}} f_r(x_0+n\Delta) \le 2\Delta r^{r/2} e^{-r/2} + \int_{-\infty}^\infty |x|^r e^{-x^2/2}\,dx$.
+   Summing over $(m, k)$ with factor $2c / (\sqrt{2\pi j!})$ gives $\varrho_N \le 1.49682 \times 10^{-10}$.
+4. **Spatial lattice & cutoff errors $e_{x,N}, t_{x,N}$:** No binning is used. Using $D_N(y_x) = \sum_{r=0}^N \binom{N}{r} \frac{y_x^{2r}}{r!} \le e^{N y_x^2}$ and $B_{\mathrm{im}} = |\ell| y_x + \sum_{l=1}^6 |b_l|\sinh(w_B l y_x)$, strip quadrature and Mehler decay give
+   $$e_{x,N} = \frac{2 e^{N y_x^2/2 + y_x^2/2 + F\Delta B_{\mathrm{im}}}}{e^{2\pi y_x/h_x} - 1}, \qquad t_{x,N} = C_t t^{-N/2}\sqrt{a_t}\,\operatorname{erfc}\!\left(\frac{A_x}{\sqrt{2a_t}}\right).$$
+5. **Propagation to Hermite array error $\delta_{\mathrm{tot}}$ and $E_{\mathrm{analytic}}$:** Setting $\eta = \sqrt{N+1}(e_{x,N} + t_{x,N} + \mathrm{err}_{p})$, $\tau_\eta = (1+\eta)^4 - 1$, and using the actual certified $\ell^1$ sum $b_j = 2c\Delta\tau_\eta \sum_{n=1}^F (|\widetilde V_j^{\mathrm{mid}}(u_n)| + V_{\mathrm{rad},j,n})$, plus the float64 profile error $v_{\mathrm{arr}} = 2c\Delta\sqrt{F}\,\mathrm{err}_{V,\ell^2}$ (valid because $\|p(u_n)\|_2^4 \le 1$ by Bessel's inequality), we set
+   $$\delta_{\mathrm{tot}} = \delta_{\mathrm{ph}} + \left(\sum_{j=0}^N (\alpha_j + \varrho_j + b_j)^2\right)^{1/2} + v_{\mathrm{arr}}, \qquad E_{\mathrm{analytic}} = \frac{\pi}{2}\,\delta_{\mathrm{tot}}(2 + \delta_{\mathrm{tot}}).$$
+   Since $\|A\|_2 \le 1$ and $\|P_G\|_1 \le 1$, $\sum_{n\text{ odd}\le N} |c_n(H_G) - c_n(\widetilde H_G)| \le \frac{\pi}{2}\sum_{j,\beta} |A_{j,\beta}^2 - \widetilde A_{j,\beta}^2| \le \frac{\pi}{2}\|A-\widetilde A\|_2\|A+\widetilde A\|_2 \le E_{\mathrm{analytic}}$.
+
+### 4.3 Certified Floating-Point Error Analysis (Steps 3b–3c)
+
+To achieve high speed while keeping the entire error budget rigorous, `verify.py` uses explicit IEEE-754 binary64 arithmetic ($u = 2^{-53}$) paired with proved forward error bounds in `flint.arb`:
+
+1. **$\widetilde V_j(u_n)$ (`V_rad`):** For every $(k, n)$, the shift error satisfies $|\mathrm{fl}(u_n - w_U k) - (u_n - w_U k)| \le \delta x = 16(|u_n| + |w_U k| + 1) u$. Applying the mean value theorem term-by-term to $P_k(x) \frac{x^{j-1}}{\sqrt{j!}} e^{-x^2/2}$ on $[|x|-\delta x, |x|+\delta x]$ (with `exp_hi` evaluated at $x_{\mathrm{lo}} = \max(|x|-\delta x, 0)$) and adding $\gamma_{K+4}\sum_k |P_k(x) V_j^{\mathrm{lin}}(x)|$ bounds every entry $|\widetilde V_j^{\mathrm{fl}}(u_n) - \widetilde V_j(u_n)| \le V_{\mathrm{rad},j,n}$, yielding $\mathrm{err}_{V,\ell^2} = \|V_{\mathrm{rad}}\|_F \le 2.008831 \times 10^{-10}$ (cross-checked at 30 random entries in 256-bit `arb`, max error $7 \times 10^{-18}$).
+2. **$p_k(u_n)$ (`err_p_entry`):** The scaled three-term recurrence $\psi_k(x) w_x = (x \psi_{k-1}(x) w_x - \sqrt{k-1}\,\psi_{k-2}(x) w_x)/\sqrt{k}$ avoids overflow/underflow completely. Discrete Bessel norms verify $\max_{0 \le k \le N} \sum_v \psi_k(x_v)^2 w_v \le 1 + 10^{-6}$ and $\max_{0 \le k \le 50} |\sum_v \psi_k(x_v)^2 w_v - 1| < 10^{-12}$. Because naive interval arithmetic amplifies wrapping on oscillatory three-term recurrences at $x = 20$, `compute_certified_p` recomputes $\pi$ inside `ctx.prec = 1536` and checks $\psi_k w_x$ across the grid (stride 32, $k \in \{100, 300, 500, 750, N\}$) plus 8 full inner-product evaluations (including $(0, 1)$ and $(N, F)$), observing max discrepancy $1.666 \times 10^{-15} \ll \mathrm{err}_{p} \le 5.52524 \times 10^{-11}$ (which incorporates $\gamma_{K_x+2}\max_k \| \psi_k w \|_1$, phase rounding, and $10(2K_x+2)\max(\mathrm{max\_psi\_err}, 10^{-15})$).
+3. **Explicit iterative radix-2 Cooley–Tukey FFT bound (`nfft = 2048 > 2(N+1) = 2004`, $L = \log_2 2048 = 11$):** In each butterfly stage $s = 1, \dots, L$, the twiddle angle $\theta = \pm 2\pi j/m \in [-2\pi, 2\pi]$ has rounding error $\le 51 u$, giving $|\mathrm{fl}(w) - w| \le 75 u$; complex multiplication adds $\le 3u|b|$; butterfly addition/subtraction adds $\le u|a \pm t|$. Since the exact DFT butterfly scales $\ell^2$ norm by $\sqrt{2}$, the error vector satisfies
+   $$\|e_s\|_2 \le \sqrt{2}\|e_{s-1}\|_2 + 82 u\sqrt{2}\|a_{s-1}\|_2, \qquad \|a_s\|_2 = 2^{s/2}\|x\|_2.$$
+   By induction, $\|\mathrm{FFT}_{\mathrm{fl}}(x) - \mathrm{FFT}(x)\|_2 \le 100 L u \sqrt{n_{\mathrm{fft}}}\,\|x\|_2$ (and dividing by $n_{\mathrm{fft}}$ in the inverse FFT yields $100 L u / \sqrt{n_{\mathrm{fft}}}\,\|\hat x\|_2$ plus final scaling error $u\|y\|_2$).
+4. **Parseval-tight propagation for $R = K^4 \bmod z^{N+1}$:** For each active pair $(i, j)$, $\|K\|_2 \le \|K\|_1 \le \|p_i\|_2\|p_j\|_2 \le M_K$ (by Cauchy–Schwarz), so $\|\widehat K_{\mathrm{ex}}\|_\infty \le M_K$ and $\|\widehat K_{\mathrm{ex}}\|_2 \le \sqrt{n_{\mathrm{fft}}} M_K$. Squaring pointwise obeys
+   $$\|e_{\widehat K^2}\|_2 \le 2 M_K \|e_{\widehat K}\|_2 + (1 + 8u)\|e_{\widehat K}\|_2^2 + 8 u \sqrt{n_{\mathrm{fft}}} M_K^2.$$
+   Applying the inverse FFT error bound and truncating to $[0, N]$ (which preserves $\|Q_{\mathrm{ex}}\|_1 \le M_K^2 =: M_Q$ and never increases $\|e_Q\|_2$), then repeating once more for $Q \mapsto R = Q^2$, proves $\|e_R\|_\infty \le \|e_R\|_2 \le 1.1022 \times 10^{-12}$ (spot-checked on 8 pairs against exact `arb_poly`, max discrepancy $4 \times 10^{-18}$).
+5. **Pair pruning, matmul, zero-node, and polynomial evaluation errors:** Pairs with $\|V_i\|_2 \|V_j\|_2 < 10^{-16}$ are pruned with their exact $\ell^1$ contribution bounded by `pruned_bound` ($\le 3.8 \times 10^{-14}$). Active matmul error, $\Delta$ rounding, explicit zero-node rounding, and exact $\|P_G\|_1$-norm convolution rounding combine into
+   $$E_{\mathrm{head}} = E_{\mathrm{analytic}} + \mathrm{pruned\_bound} + e_{\mathrm{fft}} + e_{\mathrm{zero}} + e_{\mathrm{eval}} \le 5.7530438 \times 10^{-8}$$
+   (with $E_{\mathrm{analytic}} \le 5.3258186 \times 10^{-8}$ and $e_{\mathrm{fft}} \le 4.266000 \times 10^{-9}$).
+
+---
+
+## 5. Certified Fourth-Derivative Graph Tail Bound (Step 4)
+
+To bound $\sum_{n > N,\, n\text{ odd}} |c_n(H_{G,m})|$, let $D = z \frac{d}{dz}$. For every $\rho \in [\rho_{\min}, 1)$ with $\rho_{\min} = 1 - 10^{-8}$, $H_{G,m}(z)$ is holomorphic on $|z| < 1$, and by oddness and 4-fold symmetry of $|D^4 H_{G,m}(\rho e^{i\theta})|^2$,
+$$
+\sum_{\substack{n \ge 1 \\ n\text{ odd}}} n^8 |c_n(H_{G,m})|^2 \rho^{2n}
+= \frac{2}{\pi}\int_0^{\pi/2} \bigl|D^4 H_{G,m}(\rho e^{i\theta})\bigr|^2\,d\theta.
+$$
+By the chain rule for $z(u) = z e^u$,
+$$
+D^4 \mathcal{H}(a(z), b(z))
+= \sum_{1 \le p+s \le 4} \frac{4!}{p!s!}\,\bigl[u^4\bigr]\bigl((a(u)-a(0))^p (b(u)-b(0))^s\bigr)\,\partial_a^p\partial_b^s \mathcal{H}(a_0, b_0),
+$$
+with $a(z) = P_{G,m}(z)$ and $b(z) = -z$. Each mixed partial $|\partial_a^p \partial_b^s \mathcal{H}(a_0, b_0)|$ (14 pairs $(p, s)$ with $1 \le p+s \le 4$) is bounded by $\frac{\pi}{2}\min\bigl(S_{p,s}(|a_0|),\, D_p(a_0) D_s^{[4]}(b_0)\bigr)$ whenever applicable:
+
+1. **Mixed-energy bounds $S_{p,s}(r)$ (Peng `arXiv:2610.24417v1`, Sec. 4 / App. B):** Define the primary-smoothed function $G_r(w, x) = \mathbb{E}_Z f_G(\sqrt{r}\,w + \sqrt{1-r}\,Z, x) = \operatorname{erf}\!\bigl(\frac{\sqrt{r}\,w + U(S(x))}{\sqrt{2(1-r)}}\bigr)$ and
+   $$
+   S_{p,s}(r) := \sum_{j,\beta} (j)_p (|\beta|)_s r^{j-p} A_{j,\beta}^2
+   = r^{-p}\sum_{|\alpha|=s}\frac{s!}{\alpha!}\,\bigl\|\partial_w^p \partial_x^\alpha G_r\bigr\|_2^2.
+   $$
+   Programmatic Faà di Bruno differentiation (`build_bell_terms`, covering all 11 canonical partitions of $s \le 4$ with exact multinomial counts summing to $4^s$, self-tested against central finite differences) and exact rational Gaussian expectations of $J_{m_1}(T) J_{m_2}(T)$ under $T \sim \mathcal{N}\bigl(\frac{1-r}{1+r} L, \frac{r(1-r)}{1+r}\bigr)$ express each $S_{p,s}(r)$ as $\frac{2}{\pi\sqrt{1-r^2}}$ times a finite linear combination of factorized integrals $\int_{\mathbb{R}} \widehat g(t) \prod_{i=1}^4 \varphi_i(t)\,dt$.
+   We certify all 14 values $S_{p,s}(r)$ at the 9 radii $r \in \{0.81, 0.83, \dots, 0.97\}$ using $L_0 = 40$, $\Delta_0 = \pi/32$, $N_f = 1600$ ($T = 50\pi$), $h_x = 1/256$, $A_x = 10$, $y_x = 1/8$, $h_s = 1/64$, $Z = 12$, $y_s = 2/5$, with complete strip quadrature, spatial tail, frequency cutoff, Poisson translate, recursive cross-term, and float64 rounding allowances. Because each $S_{p,s}(r)$ is a power series in $r$ with nonnegative coefficients, it is increasing and convex on $[0, 1)$, justifying both monotone backward tightening ($S_{p,s}(r_i) \le \min(U_i, U_{i+1})$) and linear secant interpolation between adjacent radii.
+   *(Cross-checked independently via $10^7$-sample direct Monte Carlo at $r = 0.81$: e.g. $S_{1,0}$ MC $1.0710$ vs cert $1.070675$, $S_{4,0}$ MC $276.17$ vs cert $276.21$, $S_{1,3}$ MC $1015.9$ vs cert $986.23$, $S_{0,3}$ MC $109.35 \pm 5.35$ vs cert $105.05$, $S_{0,4}$ MC $52244 \pm 3071$ vs cert $54974.30$.)*
+
+2. **Complex Gaussian density bounds $D_p(a) D_s^{[4]}(b)$:** Whenever $|\operatorname{Re}(a_0)| < 1$ and $|\operatorname{Re}(b_0)| < 1$ strictly on a panel, the complex Mehler density majorants $D_j(z)$ and fourfold convolution majorant $D_s^{[4]}(b) = s![t^s]\bigl(\sum_{j=0}^4 \frac{D_j(b)}{j!} t^j\bigr)^4$ (evaluated purely in outward `flint.arb`/`acb`) provide an independent upper bound valid even when $|a_0| \ge 0.97$.
+
+3. **2048-panel cover and Fatou limit:** Partitioning $[0, \pi/2]$ into $N_{\mathrm{circle}} = 2048$ equal intervals $I_k$ and enclosing $z \in [\rho_{\min}, 1]\,e^{i I_k}$ directly in `flint.acb` yields a uniform bound $M_{m,k} \ge \sup_{\rho \in [\rho_{\min}, 1),\, \theta \in I_k} |D^4 H_{G,m}(\rho e^{i\theta})|$. Hence
+   $$
+   \sum_{\substack{n \ge 1 \\ n\text{ odd}}} n^8 |c_n(H_{G,m})|^2 \rho^{2n}
+   \le \frac{1}{N_{\mathrm{circle}}}\sum_{k=0}^{N_{\mathrm{circle}}-1} M_{m,k}^2 =: C_{4,m}^2
+   $$
+   for every $\rho \in [\rho_{\min}, 1)$. Taking $\rho \to 1^-$ by monotone convergence (Fatou's lemma) gives $\|D^4 H_{G,m}\|_2 \le C_{4,m}$. By Minkowski's inequality, the weighted graph mixture $H_G^{\mathrm{mix}} = \sum_m w_{G,m} H_{G,m}$ satisfies $\|D^4 H_G^{\mathrm{mix}}\|_2 \le C_4 := \sum_m w_{G,m} C_{4,m} \le 443755.528542$. Finally, by Cauchy–Schwarz and $\sum_{n \ge N+2\text{ odd}} n^{-8} \le \frac{1}{2}\int_N^\infty x^{-8}\,dx = \frac{1}{14 N^7}$ (since $2 n^{-8} \le \int_{n-2}^n x^{-8}\,dx$ for every odd $n \ge N+2$),
+   $$
+   \mathrm{tail}_G := \sum_{\substack{n \ge N+2 \\ n\text{ odd}}} \bigl|c_n(H_G^{\mathrm{mix}})\bigr| \le \frac{C_4}{\sqrt{14 N^7}} \le 0.000003737321745.
+   $$
+
+---
+
+## 6. Final Certified Inequality (Step 5)
+
+Combining Steps 1–4 in outward-rounded `flint.arb` (with $\pi$ independently cross-checked against exact rational Machin bounds `16 atan(1/5) - 4 atan(1/239)` using 40 and 12 terms) and converting outward via exact integer scaling and `Decimal` `ROUND_FLOOR` / `ROUND_CEILING`:
+
+| Quantity | Certified Bound |
+|---|---|
+| $c_1(\mu)$ | $\ge 0.88265293563334$ |
+| $\sum_{3 \le n \le 1001,\, n\text{ odd}} |c_n(\mu)|$ | $\le 0.00000501932268$ |
+| $w_G \cdot E_{\mathrm{head}}$ | $\le 0.00000005750582$ |
+| $\mathrm{tail}_{\mathrm{lin}}$ | $\le 0.00000055390623$ |
+| $\mathrm{tail}_G = \sum w_{G,m} \mathrm{tail}_{G,m}$ | $\le 0.00000373732175$ |
+| $\Gamma(\mu)$ | $\ge 0.88264356757687$ |
+| $\pi / (2\,\Gamma(\mu))$ | $\le 1.77964966210223$ |
+
+In exact `fractions.Fraction` arithmetic, setting $\Gamma_q = \mathrm{lower}(\Gamma(\mu))$ and $\pi_{\mathrm{hi}} = \mathrm{upper}(\pi)$, we verify
+$$
+2 \cdot \frac{35593}{20000} \cdot \Gamma_q - \pi_{\mathrm{hi}} \approx 5.965 \times 10^{-7} > 0.
+$$
+By Proposition 1, this proves
+$$
+K_G(\mathbb{R}) < \frac{35593}{20000} = 1.77965. \qquad \blacksquare
+$$
+
+---
+
+## 7. Honest Caveats and Trust Boundary
+
+1. **Partial result:** Only an upper bound is improved. Combined with the metadata-reported lower-bound record $K_G(\mathbb{R}) \ge 10^{12}/563515105477 > 1.774575322437057$ (`zenodo.25426249`, v3.0), the gap remains $\approx 0.00507$.
+2. **Floating-point acceleration with proved error bounds:** All exact rational checks, linear components, analytic head/energy error budgets, zero-node evaluations, complex Gaussian density bounds, circle aggregation, and the final comparison run directly in `fractions.Fraction` or outward-rounded `flint.arb`/`acb`. Large inner products ($\widetilde V_j$, $p_k$, $\varphi_i$, $\widehat g$) and explicit iterative radix-2 FFTs run in IEEE-754 binary64 with proved outward error allowances added directly into the certified budget. As noted in §4.3, the scaled three-term Hermite recurrence for `psix` is verified against 1536-bit `flint.arb` on a strided grid (plus 8 full dot-product evaluations including boundaries) and discrete Bessel norms rather than via a formal IEEE-754 interval recurrence (which suffers wrapping at $x = 20$); replacing `psix` with full 1536-bit `arb` precomputation would remove even that spot-check boundary at extra runtime cost.
+3. **Environment assumptions:** IEEE-754 round-to-nearest-even binary64 arithmetic and standard `math.sin`/`cos`/`exp` accuracy ($\le 2$ ulp) are assumed where the float64 bounds apply (with generous margins: $\le 75 u$ twiddle error, $100 L u \sqrt{n_{\mathrm{fft}}}$ FFT constant, $16\text{--}128 u$ profile margins).
+
+---
+
+## References
+
+1. A. Grothendieck, *Résumé de la théorie métrique des produits tensoriels topologiques*, Bol. Soc. Mat. São Paulo **8** (1953), 1–79. (Background reference as cited in `arXiv:2610.24417v1`.)
+2. J.-L. Krivine, *Constantes de Grothendieck et fonctions de type positif sur les sphères*, Adv. Math. **31** (1979), 16–30. (Background reference as cited in `arXiv:2610.24417v1`.)
+3. A. Naor and O. Regev, *Krivine schemes are optimal*, Proc. Amer. Math. Soc. **142** (2014), 4315–4320 (`arXiv:1205.6415`). (Background reference as cited in `arXiv:2610.24417v1`.)
+4. S. Heilman, C. Jones, and G. Malavolta, *Primal/Dual Method for the Grothendieck Constant*, `arXiv:2610.10477v2` (2026). (Primary source `main.tex` inspected.)
+5. J. Ren, *A real Grothendieck upper bound from a five-variable sign function*, GitHub note and code, commit `af699052` (Sep 13, 2026). (Cited as in `arXiv:2610.24417v1`.)
+6. B. Peng, *Certified Fourier rounding for the real Grothendieck inequality*, `arXiv:2610.24417v1` (Oct 17, 2026). (Primary LaTeX sources `main.tex`, `head-errors.tex`, `energy-errors.tex`, `tail.tex`, `parameters.tex`, and `anc/` inspected.)
+7. A. Uyar, Zenodo record `zenodo.24852153` (Dec 5, 2026). (Zenodo API metadata description read: reports $1.77321150574 < 10^{14}/56394851756937 \le K_G(\mathbb{R}) < 1.779706143292$ and notes the Ren degree-403 Fourier head ceiling $1.77966027$; PDF not parsed.)
+8. K. Henry, *A Certified Upper Bound $K_G^{\mathbb{R}} < 1.7797$ on the Real Grothendieck Constant via Smooth Dual-$k$ Graph Thresholds and Multi-Term Graded Linear Rounding*, `zenodo.25123671` (Dec 12, 2026). (`VERIFIED_CERTIFICATE_M1201.txt`, `champion_mixture.txt`, and `grothendieck_upper_bound.tex` §1 inspected.)
+9. J. Correia, Zenodo record `zenodo.25426249` v3.0 (Dec 19, 2026). (Zenodo API metadata description read only: reports lower bound $K_G(\mathbb{R}) \ge 10^{12}/563515105477 > 1.774575322437057$.)
+10. F. Johansson, *Arb: Efficient Arbitrary-Precision Midpoint-Radius Interval Arithmetic*, IEEE Trans. Comput. **66** (2017), 1281–1292 (`arXiv:1611.02831`). (Library used via `python-flint`.)

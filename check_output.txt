@@ -1,0 +1,19 @@
+=== Certified Real Grothendieck Constant Upper Bound Verifier ===
+[1/5] Exact rational check PASS: N=1001, k=4, wB=3/4, wU=37/20, 2 graph + 30 linear comps, sum(w)==1 exactly in Q.
+[2/5] Graded linear (30 comps) certified in arb: c1_lin=0.000247491477, tail_lin<=0.000000553906229, min_R=1.0014443367861534
+[3a/5] Head analytic errors (arb): delta_ph<=0.000000000000001, alpha_N<=0.000000000000001, varrho_N<=0.000000000149682, ex_N<=0.000000000000001, tx_N<=0.000000000000001
+[3b/5] Profiles certified: max_V_spot=0.000000000000000007, err_V_l2<=0.0000000002008831, max_p_spot=0.000000000000001666, err_p_entry<=0.0000000000552524
+[3c/5] H_G head (283742 active / 11554 pruned pairs, 238.5s): C10=0.9748862287, C03=-0.0239085950, C30=0.1555977083
+       E_head<=0.000000057530438 (E_analytic<=0.000000053258186, e_fft<=0.000000004266000, pruned<=0.000000000000038, max_R_spot=0.000000000000000004 < e_R_inf=0.0000000000011022)
+[4/5] Mixed-energy tail (25 local, 109 scalar, 2048 panels, 3.5s): C4<=443755.528542, tail_G<=0.000003737321745
+       S(0.81): S40<=276.21, S31<=23.46, S22<=46.61, S13<=986.23, S04<=54974.30
+[5/5] Mixture combined:
+       c_1(mu)               >= 0.88265293563334
+       sum_{3<=n<=1001} |c_n| <= 0.00000501932268
+       w_G * E_head          <= 0.00000005750582
+       tail_lin              <= 0.00000055390623
+       tail_G (sum w_g C4_g) <= 0.00000373732175
+       Gamma_lower           >= 0.88264356757687
+       pi / (2 * Gamma)      <= 1.77964966210223
+       EXACT RATIONAL CHECK:    K_G(R) < 35593/20000 = 1.77965000 (margin=5.965e-07 > 0)
+SUMMARY_JSON: {"C4_upper": "443755.5286", "F": 768, "M_ph": 49, "N": 1001, "bound_decimal_upper": "1.779649662103", "bound_rational": "35593/20000", "c1_lower": "0.882652935633", "gamma_lower": "0.882643567576", "head_err_upper": "0.000000057506", "n_circle_panels": 2048, "n_graph": 2, "n_linear": 30, "status": "PASS", "sum_odd_head_upper": "0.000005019323", "tail_G_upper": "0.000003737322", "tail_lin_upper": "0.000000553907"}

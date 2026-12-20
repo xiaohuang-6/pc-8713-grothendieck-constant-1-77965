@@ -1,0 +1,76 @@
+{
+  "problem_id": "PC-8713",
+  "claim_type": "partial_result",
+  "title": "Certified upper bound K_G(R) < 35593/20000 = 1.77965 on the real Grothendieck constant",
+  "summary": "Constructs an explicit 32-component exact-rational Krivine-Naor-Regev rounding mixture (2 degree-3 components on a 5-variable graph kernel with w_B = 3/4, w_U = 37/20, K_B = 6, K_U = 4, plus 30 graded odd linear thresholds with annulus- or monomial-certified tails) and verifies in fractions.Fraction and outward-rounded flint.arb/acb with Decimal ROUND_FLOOR/ROUND_CEILING bounds that Gamma(mu) >= 0.88264356757687, proving K_G(R) <= pi / (2 * Gamma(mu)) <= 1.77964966210223 < 35593/20000 = 1.77965.",
+  "bound_rational": "35593/20000",
+  "bound_decimal_upper": "1.779649662103",
+  "bound_decimal_upper_14": "1.77964966210223",
+  "gamma_lower": "0.88264356757687",
+  "c1_lower": "0.88265293563334",
+  "sum_odd_head_upper": "0.00000501932268",
+  "head_err_upper": "0.00000005750582",
+  "tail_lin_upper": "0.00000055390623",
+  "tail_G_upper": "0.00000373732175",
+  "C4_upper": "443755.528542",
+  "margin_rational_approx": "5.965e-07",
+  "parameters": {
+    "N": 1001,
+    "k": 4,
+    "wB": "3/4",
+    "wU": "37/20",
+    "K_B": 6,
+    "K_U": 4,
+    "M_ph": 49,
+    "L": 40,
+    "F": 768,
+    "n_graph": 2,
+    "n_linear": 30,
+    "n_circle_panels": 2048,
+    "weight_den": 10000000000,
+    "w_G": "9995720673/10000000000",
+    "w_lin": "4279327/10000000000"
+  },
+  "prior_records_compared": {
+    "heilman_jones_malavolta_arXiv_2610.10477v2": "1.779893 (improvement > 2.43e-4)",
+    "peng_arXiv_2610.24417v1": "1.77987164 (improvement > 2.21e-4)",
+    "uyar_zenodo_24852153_metadata": "1.779706143292 (notes Ren deg-403 head ceiling 1.77966027; improvement > 5.6e-5 over upper bound and > 1.06e-5 below Ren ceiling)",
+    "henry_zenodo_25123671": "1.779699192122820700 < 1.7797 (improvement > 4.95e-5)",
+    "correia_zenodo_25426249_v3_metadata_lower_bound": ">= 10^12 / 563515105477 > 1.774575322437057"
+  },
+  "prior_issue_check": {
+    "pc_8713_solutions_in_github": 0,
+    "pc_8713_entries_in_accepted_json": 0,
+    "pc_8713_entries_in_commons_contributions_json": 0,
+    "related_issues_checked": [
+      "#187 (PC-279)",
+      "#472 (PC-5024)",
+      "#653 (PC-852)",
+      "#1127 (PC-90055)",
+      "#2842 (PC-4358)",
+      "#2952 (PC-10058)",
+      "#3086 (PC-90055, unrelated search hit)",
+      "#3984 (PC-5544)",
+      "#4037 (PC-5544)"
+    ]
+  },
+  "verification": {
+    "command": "python3 -B verify.py",
+    "exit_code": 0,
+    "deterministic_summary_json": true,
+    "files": [
+      "README.md",
+      "proof.md",
+      "certificate_params.json",
+      "verify.py",
+      "check_output.txt",
+      "candidate.json",
+      "log.md"
+    ]
+  },
+  "caveats": [
+    "Partial result: improves the certified upper bound only; exact value of K_G(R) remains open (gap ~0.00507 above metadata-reported lower bound 1.774575322437057).",
+    "Large inner products and explicit iterative radix-2 Cooley-Tukey FFTs use IEEE-754 binary64 with proved outward error allowances added into flint.arb; scaled 3-term Hermite recurrence psix is validated against 1536-bit flint.arb on a strided grid (plus 8 full dot-product evaluations including boundaries) and discrete Bessel norms rather than interval recurrence (due to wrapping at x=20).",
+    "Uyar (zenodo.24852153) and Correia (zenodo.25426249 v3.0) were consulted via Zenodo API metadata descriptions only (PDFs not parsed)."
+  ]
+}
