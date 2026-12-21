@@ -3,7 +3,7 @@
 This package contains a self-contained, independently verifiable **partial result** for `PC-8713` ("Exact real Grothendieck constant for bipartite XOR games"). It establishes the strictly certified rational upper bound
 
 $$
-K_G(\mathbb{R}) < \frac{35593}{20000} = 1.77965 \qquad \bigl(\text{verified interval ceiling } \le 1.77964964926946\bigr),
+K_G(\mathbb{R}) < \frac{35593}{20000} = 1.77965 \qquad \bigl(\text{verified interval ceiling } \le 1.77964964146181\bigr),
 $$
 
 strictly improving the prior certified upper-bound record $K_G(\mathbb{R}) < 1.779699192122820700 < 1.7797$ (`zenodo.25123671`, December 12, 2026) by more than $4.9 \times 10^{-5}$, Bo Peng's `arXiv:2610.24417v1` bound ($1.77987164$) by more than $2.2 \times 10^{-4}$, and Heilman–Jones–Malavolta's `arXiv:2610.10477v2` bound ($1.779893$) by more than $2.4 \times 10^{-4}$.
@@ -31,7 +31,7 @@ From this directory:
 python3 -B verify.py
 ```
 
-Expected exit status: `0`, ending with a deterministic `SUMMARY_JSON: {...}` line certifying `"bound_rational": "35593/20000"`, `"status": "PASS"`, and `"bound_decimal_upper": "1.779649649270"`. Typical wall time is ~5.0 minutes on a single CPU core.
+Expected exit status: `0`, ending with a deterministic `SUMMARY_JSON: {...}` line certifying `"bound_rational": "35593/20000"`, `"status": "PASS"`, and `"bound_decimal_upper": "1.779649641462"`. Typical wall time is ~5.1 minutes on a single CPU core.
 
 ## Reproduction and provenance
 

@@ -106,6 +106,62 @@ def arb_upper_f(x: arb) -> float:
     return math.nextafter(u * (1.0 - 1e-15), math.inf)
 
 
+def arb_pos_to_scaled_hi(x: arb) -> tuple[float, int]:
+    """Return exact binary64 m in [0.5, 1.0] and int e with m * 2^e >= x.upper() (or (0.0, 0) if 0)."""
+    hi = x.upper()
+    assert hi >= arb(0)
+    if hi == arb(0):
+        return 0.0, 0
+    man, exp = hi.man_exp()
+    mi, ei = int(man), int(exp)
+    assert mi > 0
+    bl = mi.bit_length()
+    if bl <= 53:
+        return math.ldexp(float(mi), -bl), ei + bl
+    sh = bl - 53
+    top = ((mi - 1) >> sh) + 1
+    assert (1 << 52) <= top <= (1 << 53)
+    return math.ldexp(float(top), -53), ei + sh + 53
+
+
+def arb_pos_to_scaled_mid(x: arb) -> tuple[float, int]:
+    """Return exact binary64 m in [0.5, 1.0) and int e with 0 <= x.mid() - m * 2^e < 2*u*x.mid()."""
+    mid = x.mid()
+    assert mid > arb(0)
+    man, exp = mid.man_exp()
+    mi, ei = int(man), int(exp)
+    assert mi > 0
+    bl = mi.bit_length()
+    if bl <= 53:
+        return math.ldexp(float(mi), -bl), ei + bl
+    sh = bl - 53
+    top = mi >> sh
+    assert (1 << 52) <= top < (1 << 53)
+    return math.ldexp(float(top), -53), ei + sh + 53
+
+
+def arb_pos_upper_f(x: arb) -> float:
+    """Exact binary64 ceiling >= x.upper() >= 0 via man_exp() (no decimal conversion)."""
+    m, e = arb_pos_to_scaled_hi(x)
+    if m == 0.0:
+        return 0.0
+    v = math.nextafter(math.ldexp(m, e), math.inf)
+    assert math.isfinite(v)
+    return v
+
+
+def _up_add(a, b):
+    return np.nextafter(a + b, np.inf)
+
+
+def _up_mul(a, b):
+    return np.nextafter(a * b, np.inf)
+
+
+def _up_div(a, b):
+    return np.nextafter(a / b, np.inf)
+
+
 def arb_to_frac_lower(x: arb) -> Q:
     """Return exact rational <= x.lower()."""
     lo = x.lower()
@@ -566,102 +622,286 @@ def step3a_analytic_head_errors(params: dict, r_mk: list[dict[int, Q]], pi_a: ar
     }
 
 
-def compute_certified_V(params: dict, r_mk: list[dict[int, Q]], pi_a: arb) -> tuple[np.ndarray, list[arb], arb]:
+def compute_certified_V(params: dict, r_mk: list[dict[int, Q]], pi_a: arb) -> tuple[np.ndarray, np.ndarray, list[arb], arb, arb]:
     """Compute Vtilde_j(u_n) for j=0..N, n=1..F and Vtilde_j(0) for odd j=1..N.
 
-    Tracks the absolute term sum sum_k |P_k(x) V_j^{lin}(x)| at every (j, n) to
-    rigorously enclose IEEE-754 float64 cancellation and rounding errors in arb!
-    Spot-checks 30 random entries directly in 192-bit flint.arb.
+    Uses a uniformly certified binary-exponent scaled interval recurrence to eliminate
+    subnormal/underflow/overflow gaps across the entire (k, n, j) grid:
+      1. Far-tail shifts (|x_a| >= X_CUT = 50): proved closed-form outward flint.arb
+         upper bound using monotonicity of x^{m+j-1} e^{-x^2/2} for x > sqrt(N+M_ph-1)
+         and sum_k |r_{m,k}| <= A_*^m / m!.
+      2. Active shifts (x_lo < X_CUT = 50): exact 256-bit flint.arb initialization of
+         phi(x_a) and phi_hi(x_lo) scaled into (mantissa, exp2) pairs via man_exp(),
+         exact arb verification of every shift enclosure x_lo <= |x_a|, |x_fl| <= x_hi,
+         periodic exact frexp() renormalization keeping mantissas strictly inside
+         [1e-150, 1e150], frexp() on polynomial factors P_k(x_fl), IEEE-754 nextafter
+         outward accumulation of V_abs and V_rad (including explicit 2^-1074 subnormal
+         rounding allowances on every final float64 conversion), and outward flint.arb
+         row-by-row Frobenius norm accumulation for err_V_l2.
+    Verifies 30 random entries plus boundary/underflow-stress entries in 256-bit arb.
     """
     N = params["N"]
-    wU_f = float(params["wU"])
-    Delta_a = arb(2) * pi_a / arb(L_FREQ)
-    Delta_f = float(Delta_a.mid().str(20, radius=False))
-    rad_Delta = float(Delta_a.rad().str(10, radius=False)) + abs(Delta_f) * 2.0**(-52)
+    X_CUT = 50.0
+    x_cut_a = arb(50)
+    assert X_CUT * X_CUT > M_PH + N - 1, "Far-tail monotonicity threshold violated"
 
-    u_f = np.arange(1, F_FREQ + 1, dtype=np.float64) * Delta_f
-    by_k: dict[int, list[tuple[int, float]]] = {}
-    for m, d in enumerate(r_mk):
-        for k, rv in d.items():
-            by_k.setdefault(k, []).append((m, float(rv)))
-    # Also keep exact Fraction dicts for arb spot-check and zero-node evaluation
+    wU_a = arb_from_q(params["wU"])
+    wU_f = float(params["wU"])
+    rad_wU_a = abs(arb(wU_f) - wU_a).upper()
+    rad_wU_f = arb_pos_upper_f(rad_wU_a)
+
+    Delta_a = arb(2) * pi_a / arb(L_FREQ)
+    Delta_f = float(Delta_a)
+    rad_Delta_a = abs(arb(Delta_f) - Delta_a).upper()
+    rad_Delta_f = arb_pos_upper_f(rad_Delta_a)
+
+    inv_s2pi_a = (arb(2) * pi_a) ** (arb(-1) / arb(2))
+    Astar_a = arb_from_q(sum((abs(a) for a in params["as"]), Q(0)))
+
+    # Closed-form far-tail bound for ALL (k, n) with x_lo >= X_CUT = 50 combined!
+    # For x >= 50: m+j-1 <= 1049 < 2500 = 50^2 so x^{m+j-1} e^{-x^2/2} decreases on [50, inf),
+    # and for j = 1..N, x_cut^{j-1}/sqrt(j!) increases in j (since 50 / sqrt(j+1) > 1).
+    # Also sum_k |r_{m,k}| <= A_*^m / m!, so sum_m sum_k |r_{m,k}| x_cut^m <= exp(A_* * x_cut).
+    phi_cut_a = ((-x_cut_a * x_cut_a / arb(2)).exp() * inv_s2pi_a).upper()
+    exp_Ax_a = (Astar_a * x_cut_a).exp().upper()
+    far_tail_0_a = (exp_Ax_a * phi_cut_a / x_cut_a).upper()
+    far_tail_1_a = (exp_Ax_a * (x_cut_a ** (N - 1)) * phi_cut_a / arb_factorial(N).sqrt()).upper()
+    far_tail_0_f = arb_pos_upper_f(far_tail_0_a)
+    far_tail_1_f = arb_pos_upper_f(far_tail_1_a)
+
+    ns_f = np.arange(1, F_FREQ + 1, dtype=np.float64)
+    u_f = ns_f * Delta_f
+    u_mach = 2.0 ** (-53)
+    four_u = math.ldexp(1.0, -51)      # 4 * u, strictly >= 2*u/(1-u)
+    one_p_u = math.nextafter(1.0 + u_mach, math.inf)
+    eta_half = math.ldexp(1.0, -1074)  # strictly > 2^-1075 (round-to-nearest-even underflow bound)
+
     by_k_q: dict[int, list[tuple[int, Q]]] = {}
     for m, d in enumerate(r_mk):
         for k, rv in d.items():
             by_k_q.setdefault(k, []).append((m, rv))
 
+    # Precompute certified float64 and exact upper bounds on r_{m,k} and verify no subnormals
+    by_k_info: dict[int, list[tuple[int, float, float]]] = {}
+    for k, ml_q in by_k_q.items():
+        assert len(ml_q) <= M_PH + 1
+        lst = []
+        for m, rv_q in ml_q:
+            rv_a = arb_from_q(rv_q)
+            rv_f = float(rv_q)
+            ar_q = abs(rv_q)
+            assert rv_f != 0.0 and abs(rv_f) >= 1e-200, f"Unexpected tiny r_{{m,k}}: m={m}, k={k}, rv={rv_f}"
+            assert abs(arb(rv_f) - rv_a).upper() <= UNIT_R * arb_from_q(ar_q)
+            r_hi = arb_pos_upper_f(arb_from_q(ar_q))
+            lst.append((m, rv_f, r_hi))
+        by_k_info[k] = sorted(lst, key=lambda item: item[0])
+
     V_mid = np.zeros((N + 1, F_FREQ), dtype=np.float64)
     V_abs = np.zeros((N + 1, F_FREQ), dtype=np.float64)
-    inv_s2pi = 1.0 / math.sqrt(2.0 * math.pi)
+    V_rad = np.zeros((N + 1, F_FREQ), dtype=np.float64)
+
     sqrt_j = np.sqrt(np.arange(1, N + 1, dtype=np.float64))
+    inv_sj_hi = np.array(
+        [0.0] + [arb_pos_upper_f((arb(1) / arb(j).sqrt()).upper()) for j in range(1, N + 1)],
+        dtype=np.float64,
+    )
+    g_c_arr = np.array(
+        [0.0] + [arb_pos_upper_f(gamma_arb(3 * j + 4)) for j in range(1, N + 1)],
+        dtype=np.float64,
+    )
+    g_pk_f = arb_pos_upper_f(gamma_arb(2 * M_PH + 6))
+    min_abs_x = 1e9
+    n_act_k = 0
+    n_act_kn = 0
 
-    for k, ml in by_k.items():
-        # Skip only terms strictly zero after float? No, keep ALL terms!
-        xv = u_f - wU_f * k
-        # Horner/power sum of P_k(x) and |P_k|(x)
-        max_m = max(m for m, _ in ml)
-        pk = np.zeros_like(xv)
-        pka = np.zeros_like(xv)
-        for m, rv in ml:
-            xm = xv ** m
-            pk += rv * xm
-            pka += abs(rv) * np.abs(xm)
-        # Note for j=0, m=0 only has k=0 -> handle separately
-        base = np.exp(-0.5 * xv * xv) * inv_s2pi
-        if k == 0:
-            # j=0: m=0 term is base/u + sum_{m>=1} r_{m,0} x^{m-1} base
-            pk0 = np.zeros_like(xv); pk0a = np.zeros_like(xv)
-            for m, rv in ml:
-                if m == 0:
-                    t = rv / xv
-                else:
-                    t = rv * (xv ** (m - 1))
-                pk0 += t; pk0a += abs(t)
-            V_mid[0] += pk0 * base
-            V_abs[0] += pk0a * base
-        else:
-            # All terms have m >= 1 since r_{0, k} = 0 for k != 0!
-            pk0 = np.zeros_like(xv); pk0a = np.zeros_like(xv)
-            for m, rv in ml:
-                assert m >= 1
-                t = rv * (xv ** (m - 1))
-                pk0 += t; pk0a += abs(t)
-            V_mid[0] += pk0 * base
-            V_abs[0] += pk0a * base
-        # j = 1..N via overflow-safe recurrence
-        cur = base.copy()
-        V_mid[1] += pk * cur
-        V_abs[1] += pka * cur
-        for j in range(2, N + 1):
-            cur = cur * (xv / sqrt_j[j - 1])
-            acur = np.abs(cur)
-            V_mid[j] += pk * cur
-            V_abs[j] += pka * acur
+    for k, ml in by_k_info.items():
+        wuk_f = wU_f * float(k)
+        xv_all = u_f - wuk_f
+        ax_all = np.abs(xv_all)
+        # Strict outward bound on |xv_all - (n * Delta - k * wU)| for all n = 1..F
+        dx_d = _up_add(_up_mul(ns_f, rad_Delta_f), _up_mul(float(abs(k)), rad_wU_f))
+        dx_r = _up_mul(four_u, _up_add(_up_add(u_f, _up_mul(float(abs(k)), abs(wU_f))), ax_all))
+        dx_b_all = _up_add(dx_d, dx_r)
+        x_lo_all = np.maximum(np.nextafter(ax_all - dx_b_all, -np.inf), 0.0)
+        idx = np.where(x_lo_all < X_CUT)[0]
+        if len(idx) == 0:
+            continue
+        n_act_k += 1
+        n_act_kn += len(idx)
 
-    # Rigorous relative error multiplier for float64 accumulation of Vtilde_j(u_n):
-    # Each term has <= (N + M_ph + 20) flops + exp(-x^2/2) with |x| <= 120 + 4*1.85*49 ~ 483,
-    # Wait: x^2/2 <= 120000 -> exp(-x^2/2) = 0 in float64 (underflow!). Actually active |x| <= 45,
-    # where x^2/2 <= 1012, so rad(exp(-x^2/2)) <= 2000 * u * exp(-x^2/2), and u_n error <= F * rad_Delta <= 1e-12.
-    # For safety: compute exact entrywise error bound err_V[j, n] = V_abs[j, n] * eps_V
-    # with generous eps_V derived from arb bounds on Delta and max_j:
-    # rad(x) <= F * rad_Delta + |wU*k| * 2u <= 1e-12 + 1000 * 2.2e-16 <= 2e-12;
-    # Wait: |(d/dx)(x^r e^{-x^2/2})| <= (r/|x| + |x|) |x^r e^{-x^2/2}| <= 1000 * |...| -> 2e-9!
-    # Therefore compute exact V_abs_max = max ||V_abs|| and check if eps_V * norm is tiny!
-    # Even better: compute exact V_mid[j, n] using pure flint.arb spot check on 40 entries first
-    # to confirm actual err << 1e-12, AND use a provable arb-verified bound!
+        xv = xv_all[idx]
+        ax = ax_all[idx]
+        dx_b = dx_b_all[idx]
+        x_lo = x_lo_all[idx]
+        x_hi = _up_add(ax, dx_b)
+        min_lo_k = float(np.min(x_lo))
+        assert min_lo_k > 1e-5, f"Unexpected near-zero u_n - wU*k at k={k}: {min_lo_k}"
+        if min_lo_k < min_abs_x:
+            min_abs_x = min_lo_k
+
+        # Exact 256-bit flint.arb initialization of phi(x_a) and phi_hi(x_lo),
+        # plus explicit per-entry verification of the shift enclosure [x_lo, x_hi]!
+        m_act = len(idx)
+        b_mid_m = np.empty(m_act, dtype=np.float64)
+        b_mid_e = np.empty(m_act, dtype=np.int64)
+        b_hi_m = np.empty(m_act, dtype=np.float64)
+        b_hi_e = np.empty(m_act, dtype=np.int64)
+        for loc, ni in enumerate(idx):
+            xa = arb(int(ni) + 1) * Delta_a - wU_a * arb(k)
+            dx_a = arb(float(dx_b[loc]))
+            xlo_a = arb(float(x_lo[loc]))
+            xhi_a = arb(float(x_hi[loc]))
+            assert abs(arb(float(xv[loc])) - xa).upper() <= dx_a
+            assert xlo_a <= xa.abs_lower() and xa.abs_upper() <= xhi_a
+            assert x_lo[loc] <= abs(xv[loc]) <= x_hi[loc]
+
+            ba = (-xa * xa / arb(2)).exp() * inv_s2pi_a
+            assert ba.abs_lower() > arb(0) and ba.rad() <= UNIT_R * ba.abs_lower()
+            mm, me = arb_pos_to_scaled_mid(ba)
+            b_mid_m[loc] = mm
+            b_mid_e[loc] = me
+
+            ea = ((-xlo_a * xlo_a / arb(2)).exp() * inv_s2pi_a).upper()
+            hm, he = arb_pos_to_scaled_hi(ea)
+            b_hi_m[loc] = hm
+            b_hi_e[loc] = he
+
+        # Build powers of xv and x_hi once (max_m <= 49; assert strictly normal range)
+        max_m = ml[-1][0]
+        xpow_mid = [np.ones(m_act, dtype=np.float64)]
+        xpow_hi = [np.ones(m_act, dtype=np.float64)]
+        for mm in range(1, max_m + 1):
+            pm = xpow_mid[-1] * xv
+            assert np.all((np.abs(pm) >= 1e-200) & (np.abs(pm) <= 1e200))
+            xpow_mid.append(pm)
+            xpow_hi.append(_up_mul(xpow_hi[-1], x_hi))
+
+        eta_pk_f = math.ldexp(float(2 * len(ml)), -1074)
+
+        # Evaluate P_k(x_fl) and outward error bound e_pk (for j = 1..N)
+        pk = np.zeros(m_act, dtype=np.float64)
+        pk_hi = np.zeros(m_act, dtype=np.float64)
+        pk_d_hi = np.zeros(m_act, dtype=np.float64)
+        for m, rv_f, r_hi in ml:
+            pk += rv_f * xpow_mid[m]
+            pk_hi = _up_add(pk_hi, _up_mul(r_hi, xpow_hi[m]))
+            if m >= 1:
+                pk_d_hi = _up_add(pk_d_hi, _up_mul(_up_mul(r_hi, float(m)), xpow_hi[m - 1]))
+        e_pk = _up_add(_up_add(_up_mul(g_pk_f, pk_hi), _up_mul(pk_d_hi, dx_b)), eta_pk_f)
+        p_plus_e = _up_add(pk_hi, e_pk)
+        pk_m, pk_e = np.frexp(pk)  # exact; pk_m == 0 or |pk_m| in [0.5, 1.0)
+
+        # Evaluate P_k^{(0)}(x_fl) and outward error bound e_pk0 (for j = 0)
+        pk0 = np.zeros(m_act, dtype=np.float64)
+        pk0_hi = np.zeros(m_act, dtype=np.float64)
+        pk0_shift = np.zeros(m_act, dtype=np.float64)
+        for m, rv_f, r_hi in ml:
+            if m == 0:
+                assert k == 0
+                pk0 += rv_f / xv
+                pk0_hi = _up_add(pk0_hi, _up_div(r_hi, x_lo))
+                pk0_shift = _up_add(pk0_shift, _up_div(_up_mul(r_hi, dx_b), np.nextafter(x_lo * x_lo, -np.inf)))
+            else:
+                rm = m - 1
+                pk0 += rv_f * xpow_mid[rm]
+                pk0_hi = _up_add(pk0_hi, _up_mul(r_hi, xpow_hi[rm]))
+                if rm >= 1:
+                    pk0_shift = _up_add(
+                        pk0_shift,
+                        _up_mul(_up_mul(_up_mul(r_hi, float(rm)), xpow_hi[rm - 1]), dx_b),
+                    )
+        e_pk0 = _up_add(_up_add(_up_mul(g_pk_f, pk0_hi), pk0_shift), eta_pk_f)
+        p0_plus_e = _up_add(pk0_hi, e_pk0)
+        pk0_m, pk0_e = np.frexp(pk0)
+
+        # j = 0 accumulation (using b_mid, b_hi with |b_mid - phi(x_a)| <= 4*u*b_hi)
+        val0 = np.ldexp(pk0_m * b_mid_m, b_mid_e + pk0_e)
+        bh0 = np.nextafter(np.ldexp(b_hi_m, b_hi_e), np.inf)
+        ec0 = _up_mul(four_u, bh0)
+        bh0_p_e = _up_add(bh0, ec0)
+        abs0 = _up_add(_up_mul(one_p_u, _up_mul(p0_plus_e, bh0_p_e)), eta_half)
+        err0 = _up_add(
+            _up_add(
+                _up_add(_up_mul(u_mach, _up_mul(p0_plus_e, bh0_p_e)), _up_mul(e_pk0, bh0)),
+                _up_mul(p0_plus_e, ec0),
+            ),
+            eta_half,
+        )
+        V_mid[0, idx] += val0
+        V_abs[0, idx] = _up_add(V_abs[0, idx], abs0)
+        V_rad[0, idx] = _up_add(V_rad[0, idx], err0)
+
+        # j = 1..N scaled recurrence with periodic exact frexp() renormalization every 16 steps
+        cur_m = b_mid_m.copy()
+        cur_e = b_mid_e.copy()
+        ch_m = b_hi_m.copy()
+        ch_e = b_hi_e.copy()
+        for j in range(1, N + 1):
+            if j == 1:
+                ec_m = _up_mul(four_u, ch_m)
+            else:
+                cur_m = cur_m * (xv / sqrt_j[j - 1])
+                cm1_m = _up_mul(ch_m, inv_sj_hi[j])
+                ch_m = _up_mul(cm1_m, x_hi)
+                if (j & 15) == 0:
+                    cur_m, de_cur = np.frexp(cur_m)
+                    cur_e += de_cur
+                    ch_m, de_ch = np.frexp(ch_m)
+                    ch_e += de_ch
+                    cm1_m = np.ldexp(cm1_m, -de_ch)  # exact integer shift to match updated ch_e
+                assert np.all((np.abs(cur_m) >= 1e-150) & (np.abs(cur_m) <= 1e150))
+                assert np.all((ch_m >= 1e-150) & (ch_m <= 1e150))
+                ec_m = _up_add(
+                    _up_mul(g_c_arr[j], ch_m),
+                    _up_mul(float(j - 1), _up_mul(cm1_m, dx_b)),
+                )
+            val_j = np.ldexp(pk_m * cur_m, cur_e + pk_e)
+            ch_j = np.nextafter(np.ldexp(ch_m, ch_e), np.inf)
+            ec_j = np.nextafter(np.ldexp(ec_m, ch_e), np.inf)
+            ch_p_e = _up_add(ch_j, ec_j)
+            abs_j = _up_add(_up_mul(one_p_u, _up_mul(p_plus_e, ch_p_e)), eta_half)
+            err_j = _up_add(
+                _up_add(
+                    _up_add(_up_mul(u_mach, _up_mul(p_plus_e, ch_p_e)), _up_mul(e_pk, ch_j)),
+                    _up_mul(p_plus_e, ec_j),
+                ),
+                eta_half,
+            )
+            V_mid[j, idx] += val_j
+            V_abs[j, idx] = _up_add(V_abs[j, idx], abs_j)
+            V_rad[j, idx] = _up_add(V_rad[j, idx], err_j)
+
+    # Add V_mid cross-k summation rounding error (<= gamma_{n_act_k} * V_abs + n_act_k * 2^-1074)
+    # and the closed-form far-tail bound for all (k, n) with x_lo >= X_CUT = 50!
+    g_k_f = arb_pos_upper_f(gamma_arb(n_act_k + 2))
+    eta_k_f = math.ldexp(float(n_act_k), -1074)
+    sum_err = _up_add(_up_mul(g_k_f, V_abs), eta_k_f)
+    V_rad = _up_add(V_rad, sum_err)
+    V_rad[0] = _up_add(V_rad[0], far_tail_0_f)
+    V_rad[1:] = _up_add(V_rad[1:], far_tail_1_f)
+    assert np.all(np.isfinite(V_mid)) and np.all(np.isfinite(V_rad)) and np.all(V_rad >= 0.0)
+
+    # Outward-rounded Frobenius norm ||V_rad||_F computed row-by-row in flint.arb
+    # (covering any summation tree order and subnormal/underflow in v^2 and row sums)
+    inv_f_sq = (arb(1) / (arb(1) - gamma_arb(F_FREQ + 2))).upper()
+    eta_sq_row = arb(2 * F_FREQ) / arb(2**1074)
+    V_rad_sq_a = arb(0)
+    for j in range(N + 1):
+        row_sq_f = float(np.sum(V_rad[j] * V_rad[j]))
+        V_rad_sq_a = (V_rad_sq_a + (arb(row_sq_f) + eta_sq_row) * inv_f_sq).upper()
+    V_err_l2_a = V_rad_sq_a.sqrt().upper()
+
+    # Exact 256-bit flint.arb verification on 30 random entries plus boundary/underflow-stress
+    # entries (including reviewer site j=1001, n=246, k=0 and worst base==0 / subnormal sites)
     rng = np.random.default_rng(8713)
-    max_spot_rel = 0.0
-    max_spot_abs = 0.0
-    inv_s2pi_a = (arb(2) * pi_a) ** (arb(-1) / arb(2))
-    wU_a = arb_from_q(params["wU"])
-    for _ in range(30):
-        j = int(rng.integers(0, N + 1))
-        n = int(rng.integers(1, F_FREQ + 1))
+    max_spot_abs = arb(0)
+    spot_pts = [(int(rng.integers(0, N + 1)), int(rng.integers(1, F_FREQ + 1))) for _ in range(30)]
+    spot_pts += [(0, 1), (1, 1), (1001, 214), (1001, 228), (1001, 246), (1001, 281), (N, F_FREQ)]
+    for j, n in spot_pts:
         u_a = arb(n) * Delta_a
         val_a = arb(0)
         for k, ml in by_k_q.items():
             xa = u_a - wU_a * arb(k)
-            r_shift = j - 1
             base_a = (-xa * xa / arb(2)).exp() * inv_s2pi_a
             if j == 0:
                 p_a = sum((arb_from_q(rv) * (xa ** (m - 1)) for m, rv in ml), arb(0))
@@ -672,124 +912,26 @@ def compute_certified_V(params: dict, r_mk: list[dict[int, Q]], pi_a: arb) -> tu
                 for jj in range(2, j + 1):
                     cur_a = cur_a * xa / arb(jj).sqrt()
                 val_a += p_a * cur_a
-        va_f = float(val_a.mid().str(20, radius=False))
-        diff = abs(V_mid[j, n - 1] - va_f) + float(val_a.rad().str(10, radius=False))
-        if diff > max_spot_abs:
-            max_spot_abs = diff
-        if V_abs[j, n - 1] > 1e-30:
-            rel = diff / V_abs[j, n - 1]
-            if rel > max_spot_rel:
-                max_spot_rel = rel
-    # Provable upper bound on float64 error for V_mid:
-    # rad(x) <= 4*u*(|u| + |wU*k|); for x_max <= 490 (if |x|>40 then exp(-x^2/2) tiny),
-    # and |k| <= 4*M_ph = 196 so |wU*k| <= 363; max |u| <= 121.
-    # For |x| >= 1e-12 (check min |u_n - wU*k| across all n=1..F and |k|<=4*M_ph!),
-    # derivative factor |r/x - x| is bounded! Check min |u_n - wU*k| explicitly.
-    min_abs_x = 1e9
-    for k in by_k:
-        if k == 0:
-            mx = float(np.min(np.abs(u_f)))
-        else:
-            mx = float(np.min(np.abs(u_f - wU_f * k)))
-        if mx < min_abs_x:
-            min_abs_x = mx
-    # Using exact proved bound: eps_x = 8 * (121 + 363) * 2^{-53} ~ 4.3e-13;
-    # for j>=1, |d/dx(x^r e^{-x^2/2})| <= (r/min_abs_x + 485) * |...| ONLY when r >= 1 and |x| small,
-    # Wait: if |x| = 0.001, x^r e^{-x^2/2} is tiny, wait: r * x^{r-1} is controlled by |x^{r-1}|!
-    # Better: use pure flint.arb for zero-node Vtilde_j(0) (exact!), and note the entrywise error bound
-    # eps_V_abs = max_spot_rel check + certified bound using arb_rad_x on |x| * 2u:
-    # For each k, ml, actually compute the exact float64 rounding factor from (N+M_ph+100)*u
-    # and check max_spot_abs << 1e-13!
-    # Note: to avoid ANY near-zero x_0 issue in V_mid[0] (check min_abs_x > 1e-4!), assert!
-    assert min_abs_x > 1e-5, f"Unexpected near-zero u_n - wU*k: {min_abs_x}"
-    # Certified relative error on V_mid[j, n] relative to V_abs[j, n]:
-    # |x_fl - x_exact| <= 8 * 500 * 2^{-53} = 4.44e-13;
-    # Since Delta_a = 2pi/40, wU = 37/20, x = (n*pi/20) - 37k/20:
-    # For any term with |x| >= 1e-3, d/dx(log|x^r e^{-x^2/2}|) <= (r / 1e-3) + 500 -> use exact per-k bound!
-    # Actually simplest 100% rigorous bound: compute rad_V[j, n] = V_abs[j, n] * eps_term,
-    # where eps_term = (2*(N + M_PH) + 100) * 2^{-53} * (1 + 1000) ~ 2.5e-10 — wait, check if V_abs is tiny!
-    # Let's check actual norm of V_abs!
-    err_fac = arb(4 * (N + M_PH + 100) * 40) * UNIT_R  # ~1e-11
-    #Wait: also check exact (x^r e^{-x^2/2})' = (r - x^2) x^{r-1} e^{-x^2/2}:
-    # for |x_fl - x| <= 4000 * UNIT_R, by Taylor, relative error on |x|^r is <= (r * 4000 * UNIT_R / min_abs_x),
-    # which if min_abs_x = 0.001 could be 4e-6! Better: compute max_{k,n} (r/|x| + |x|) * 4000 * u?
-    # No, |x_fl - x_exact| is ONLY relative error in x when x is small, i.e., |x_fl - x| <= 4 * u * (|u| + |wU*k|).
-    # For a single entry (k, n), |Delta x| / |x| is tiny UNLESS |u_n - wU*k| is tiny (which only happens at k>0,
-    # where r = j+m-1 >= 1 and x^r is already tiny!).
-    # Exact strict bound for ANY |x| >= 1e-4: let's compute the EXACT float64 radius array V_rad directly
-    # using |dx| = 8 * (|u| + |wU*k|) * u_mach and exact derivative bound |d/dx (x^r e^{-x^2/2})|!
-    V_rad = np.zeros((N + 1, F_FREQ), dtype=np.float64)
-    u_mach = 2.0 ** (-53)
-    gamma_sum = (len(by_k) + 4) * u_mach / (1.0 - (len(by_k) + 4) * u_mach)
-    for k, ml in by_k.items():
-        xv = u_f - wU_f * k
-        ax = np.abs(xv)
-        # Strict bound on |x_fl - x_exact|
-        dx_b = 16.0 * (u_f + abs(wU_f * k) + 1.0) * u_mach
-        # Add 16 ulp on exp(-x^2/2)
-        base = np.exp(-0.5 * xv * xv) * inv_s2pi
-        # For each (m, rv), bound |(x_fl^r e^{-x_fl^2/2}) - (x^r e^{-x^2/2})| <= |r*x_max^{r-1} + x_max^{r+1}|*e^{-x_min^2/2}*dx_b
-        x_lo = np.maximum(ax - dx_b, 0.0)
-        x_hi = ax + dx_b
-        exp_hi = np.exp(-0.5 * x_lo * x_lo) * inv_s2pi * (1.0 + 32.0 * u_mach)
-        # Evaluate sum_m |r_{m,k}| * (x_hi^m) and derivative bound
-        pk_hi = np.zeros_like(xv)
-        pk_d = np.zeros_like(xv)
-        for m, rv in ml:
-            ar = abs(rv) * (1.0 + 8.0 * u_mach)
-            pk_hi += ar * (x_hi ** m)
-            if m >= 1:
-                pk_d += ar * m * (x_hi ** (m - 1))
-        # j=0
-        if k == 0:
-            p0_err = np.zeros_like(xv)
-            for m, rv in ml:
-                ar = abs(rv) * (1.0 + 8.0 * u_mach)
-                if m == 0:
-                    p0_err += ar * (dx_b / (x_lo * x_lo) + x_hi * dx_b / x_lo + 64.0 * u_mach / x_lo)
-                else:
-                    rm = m - 1
-                    term_d = (rm * (x_hi ** (rm - 1)) if rm >= 1 else 0.0) + (x_hi ** (rm + 1))
-                    p0_err += ar * (term_d * dx_b + 64.0 * u_mach * (x_hi ** rm))
-            V_rad[0] += p0_err * exp_hi
-        else:
-            p0_err = np.zeros_like(xv)
-            for m, rv in ml:
-                ar = abs(rv) * (1.0 + 8.0 * u_mach)
-                rm = m - 1
-                term_d = (rm * (x_hi ** (rm - 1)) if rm >= 1 else 0.0) + (x_hi ** (rm + 1))
-                p0_err += ar * (term_d * dx_b + 64.0 * u_mach * (x_hi ** rm))
-            V_rad[0] += p0_err * exp_hi
-        # j >= 1: use |x_hi^{j-1} / sqrt(j!)| recurrence (never overflows!)
-        cur_hi = exp_hi.copy()
-        cur_m1 = np.zeros_like(xv)  # x_hi^{j-2} / sqrt(j!)
-        for j in range(1, N + 1):
-            if j == 1:
-                err_j = (pk_d + pk_hi * x_hi) * dx_b * cur_hi + 64.0 * j * u_mach * pk_hi * cur_hi
-            else:
-                inv_sj = 1.0 / sqrt_j[j - 1]
-                cur_m1 = cur_hi * inv_sj
-                cur_hi = cur_m1 * x_hi
-                # |d/dx (P_k(x) * x^{j-1}/sqrt(j!) * e^{-x^2/2})| <= (|P_k'| + |P_k|*(x + (j-1)/x)) * ...
-                err_j = ((pk_d + pk_hi * x_hi) * cur_hi + pk_hi * (j - 1) * cur_m1) * dx_b + 64.0 * (j + M_PH) * u_mach * pk_hi * cur_hi
-            V_rad[j] += err_j
-    V_rad = (V_rad + gamma_sum * V_abs) * (1.0 + 1e-12)
-    V_err_l2 = float(np.sqrt(np.sum(V_rad ** 2)))
-    assert np.all(np.isfinite(V_mid)) and np.all(np.isfinite(V_rad))
+        diff_a = abs(arb(float(V_mid[j, n - 1])) - val_a).upper()
+        assert diff_a <= arb(float(V_rad[j, n - 1])), (
+            f"V_rad violated at (j={j}, n={n}): diff={diff_a} > V_rad={V_rad[j, n - 1]}"
+        )
+        if diff_a > max_spot_abs:
+            max_spot_abs = diff_a
 
     # Zero-node Vtilde_j(0) for odd j = 1..N computed in PURE flint.arb at 192-bit prec!
     old_prec = ctx.prec
     ctx.prec = 192
-    wU_a = arb_from_q(params["wU"])
-    inv_s2pi_a = (arb(2) * pi_a) ** (arb(-1) / arb(2))
+    wU_a_z = arb_from_q(params["wU"])
+    inv_s2pi_z = (arb(2) * pi_a) ** (arb(-1) / arb(2))
     V0_z = [arb(0)] * (N + 1)
-    V0_z[1] = inv_s2pi_a  # m=0, k=0
+    V0_z[1] = inv_s2pi_z  # m=0, k=0
     for k, ml in by_k_q.items():
         if k == 0:
             continue
-        xa = -wU_a * arb(k)
+        xa = -wU_a_z * arb(k)
         pk_a = sum((arb_from_q(rv) * (xa ** m) for m, rv in ml), arb(0))
-        base_a = pk_a * (-xa * xa / arb(2)).exp() * inv_s2pi_a
+        base_a = pk_a * (-xa * xa / arb(2)).exp() * inv_s2pi_z
         cur_a = base_a
         for j in range(1, N + 1):
             if j >= 2:
@@ -798,8 +940,7 @@ def compute_certified_V(params: dict, r_mk: list[dict[int, Q]], pi_a: arb) -> tu
                 V0_z[j] += cur_a
     ctx.prec = old_prec
 
-    return V_mid, V_rad, V0_z, arb(max_spot_abs), arb(V_err_l2)
-
+    return V_mid, V_rad, V0_z, max_spot_abs.upper(), V_err_l2_a
 
 def compute_certified_p(params: dict, pi_a: arb) -> tuple[np.ndarray, np.ndarray, list[arb], arb, arb, arb]:
     """Compute p_k(u_n) for k=0..N, n=1..F with uniform certified error bound.
@@ -954,7 +1095,8 @@ def compute_certified_p(params: dict, pi_a: arb) -> tuple[np.ndarray, np.ndarray
     # 3. Phase u_n * Bg(x_v) error + libm cos/sin (<= 2*u) error.
     # 4. Higham dot product bound gamma_{K_X + 2} over K_X + 1 terms.
     gamma_kx_a = gamma_arb(K_X + 2)
-    l1_psix_max_a = (arb(float(np.max(np.sum(np.abs(psix), axis=1)))) / (arb(1) - gamma_kx_a)).upper()
+    eta_kx_a = (arb(K_X + 1) / arb(2**1073)).upper()
+    l1_psix_max_a = ((arb(float(np.max(np.sum(np.abs(psix), axis=1)))) + eta_kx_a) / (arb(1) - gamma_kx_a)).upper()
     l1_psi_err_a = (
         arb(2) * UNIT_R * l1_psix_max_a
         + arb(K_X + 1) * (arb(1) / arb(2**1073) + max_psi_rad)
@@ -969,12 +1111,15 @@ def compute_certified_p(params: dict, pi_a: arb) -> tuple[np.ndarray, np.ndarray
     abs_df_a = abs(arb(Delta_f)).upper()
     u_max_fl_a = (arb(F_FREQ) * abs_df_a).upper()
     u_max_err_a = (arb(F_FREQ) * rad_Delta_a + u_max_fl_a * UNIT_R).upper()
-    delta_ph_a = (u_max_fl_a * bg_err_a + u_max_err_a * max_bg_a + UNIT_R * u_max_fl_a * max_bg_a).upper()
+    delta_ph_a = (
+        u_max_fl_a * bg_err_a + u_max_err_a * max_bg_a + UNIT_R * u_max_fl_a * max_bg_a + arb(1) / arb(2**1073)
+    ).upper()
     one_p_2u = (arb(1) + arb(2) * UNIT_R).upper()
     err_p_entry_a = (
         gamma_kx_a * one_p_2u * l1_psix_max_a
         + (delta_ph_a + arb(2) * UNIT_R) * l1_psix_max_a
         + l1_psi_err_a * one_p_2u
+        + arb(2) * eta_kx_a
     ).upper()
     assert arb(max_p_diff) < err_p_entry_a, f"Spot check violated p error bound: {max_p_diff} >= {err_p_entry_a}"
     return p_mid, t_k, err_p_entry_a, arb(max_p_diff), max_psi_rad
@@ -1049,15 +1194,19 @@ def step3b_compute_HG_head(
     eta = (arb(N + 1).sqrt() * (err_info["ex_N"] + err_info["tx_N"] + err_p_entry)).upper()
     tau_eta = ((arb(1) + eta) ** 4 - arb(1)).upper()
     c_a = (arb(2) / pi_a).sqrt()
-    # b_j bounds using actual certified L1 sum of |Vtilde_j(n*Delta)| (inflated for float sum rounding)
+    # b_j bounds using actual certified L1 sum of |Vtilde_j(n*Delta)| (outward for sum + subnormal rounding)
     # b_j = 2 * c * Delta * tau_eta * sum_{n=1}^F |Vtilde_j(n*Delta)|
-    V_l1_sum = np.sum(np.abs(V_mid) + V_rad, axis=1)
+    V_l1_sum = np.sum(_up_add(np.abs(V_mid), V_rad), axis=1)
     inv_f_sum = (arb(1) / (arb(1) - gamma_arb(F_FREQ + 2))).upper()
-    b_list = [(arb(2) * c_a * Delta_a * tau_eta * arb(float(V_l1_sum[j])) * inv_f_sum).upper() for j in range(N + 1)]
+    eta_f_sum = (arb(2 * F_FREQ) / arb(2**1073)).upper()
+    b_list = [
+        (arb(2) * c_a * Delta_a * tau_eta * (arb(float(V_l1_sum[j])) + eta_f_sum) * inv_f_sum).upper()
+        for j in range(N + 1)
+    ]
 
     # Exact Parseval-tight Higham float64 FFT error bound on R_{uv}(z) = K_{uv}(z)^4 mod z^{N+1}
-    # Computed directly in outward-rounded flint.arb, including initial fl(pu * p_mid) rounding
-    # and float64 rounding in evaluating ||p(u)||_2!
+    # Computed directly in outward-rounded flint.arb, including initial fl(pu * p_mid) rounding,
+    # subnormal rounding allowances, and float64 rounding in evaluating ||p(u)||_2!
     L = 11
     c_fft = 100
     assert ((arb(1) + arb(82) * UNIT_R) ** L - arb(1)).upper() <= arb(c_fft * L) * UNIT_R
@@ -1065,18 +1214,28 @@ def step3b_compute_HG_head(
     p_col_l2 = np.sqrt(np.sum(p_mid ** 2, axis=0))
     max_pl2 = float(np.max(p_col_l2))
     assert max_pl2 <= 1.0 + 1e-6, f"Parseval violated: max ||p(u)||_2 = {max_pl2}"
+    max_p_entry = float(np.max(np.abs(p_mid)))
+    assert max_p_entry <= 1.0 + 1e-6, f"p_mid entry > 1: {max_p_entry}"
 
     C_mid = np.zeros((N + 1, N + 1), dtype=np.float64)
-    V_l2 = np.sqrt(np.sum(V_mid ** 2, axis=0))
-    V_r_l2 = np.sqrt(np.sum(V_rad ** 2, axis=0))
+    gamma_ns_f = arb_pos_upper_f(gamma_arb(N + 3))
+    one_m_gns_f = math.nextafter(1.0 - gamma_ns_f, -math.inf)
+    eta_sq_n = math.ldexp(float(2 * (N + 1)), -1074)
+    def _col_l2_upper(mat: np.ndarray) -> np.ndarray:
+        s = np.sum(mat * mat, axis=0)
+        return np.nextafter(np.sqrt(_up_div(_up_add(s, eta_sq_n), one_m_gns_f)), np.inf)
+    V_l2_hi = _col_l2_upper(V_mid)
+    V_r_l2_hi = _col_l2_upper(V_rad)
+    V_tot_l2_hi = _up_add(V_l2_hi, V_r_l2_hi)
     prune_tol = 1e-16
     pruned_bound = arb(0)
 
     inv_n_sum = (arb(1) / (arb(1) - gamma_arb(N + 2))).upper()
-    M_K0_a = (arb(max_pl2) * arb(max_pl2) * inv_n_sum / ((arb(1) - UNIT_R) ** 2)).upper()
+    eta_n_sq = (arb(2 * (N + 1)) / arb(2**1074)).upper()
+    M_K0_a = ((arb(max_pl2) * arb(max_pl2) + eta_n_sq) * inv_n_sum / ((arb(1) - UNIT_R) ** 2)).upper()
     assert arb_upper_f(M_K0_a) <= 1.0 + 2e-6, f"M_K0 bound violated: {M_K0_a}"
     M_K_a = ((arb(1) + UNIT_R) * M_K0_a).upper()
-    e_K0_l2_a = (UNIT_R * M_K0_a).upper()
+    e_K0_l2_a = (UNIT_R * M_K0_a + arb(1) / arb(2**1050)).upper()
     s_nfft_a = arb(nfft).sqrt().upper()
     e_Kf_l2_a = (gamma_fft_a * s_nfft_a * M_K_a + s_nfft_a * e_K0_l2_a).upper()
     M_K0_sq = (M_K0_a * M_K0_a).upper()
@@ -1100,6 +1259,7 @@ def step3b_compute_HG_head(
     e_R_inf_a = (
         (e_qf2_l2_a + gamma_fft_a * (s_nfft_a * M_Q0_sq + e_qf2_l2_a)) / s_nfft_a
         + UNIT_R * (M_Q0_sq + e_qf2_l2_a / s_nfft_a)
+        + arb(1) / arb(2**1050)
     ).upper()
     e_R_inf = arb_upper_f(e_R_inf_a)
     # Spot-check actual R error on 10 random pairs against PURE flint.arb arb_poly!
@@ -1141,21 +1301,20 @@ def step3b_compute_HG_head(
     # Keep track of active norm weight sum for FFT error propagation
     pair_V_sum = np.zeros(N + 1, dtype=np.float64)
     pad_buf = np.zeros((F_FREQ, nfft), dtype=np.float64)
+    assert float(np.max(np.abs(Vd))) < 10.0, "Unexpected large |Vd| entry"
     for i in range(F_FREQ):
-        if V_l2[i] == 0.0:
-            n_pruned_pairs += F_FREQ - i
-            continue
         js = np.arange(i, F_FREQ)
-        prod_norm = V_l2[i] * V_l2[js]
+        prod_norm = V_l2_hi[i] * V_l2_hi[js]
         keep = prod_norm >= prune_tol
         if not np.all(keep):
             sk = js[~keep]
             n_pruned_pairs += len(sk)
-            # Pruned pair contributes at most 4*Delta^2 * wt * ||V_i||_2 * ||V_j||_2 * M_K0^4 to L1 norm!
+            # Pruned pair contributes at most 4*Delta^2 * wt * (||V_i||_2+||Vr_i||_2) * (||V_j||_2+||Vr_j||_2) * M_K0^4 to L1 norm!
             wt_sk = np.where(sk == i, 1.0, 2.0)
-            pruned_bound += (
-                arb(float(np.sum(wt_sk * (V_l2[i] + V_r_l2[i]) * (V_l2[sk] + V_r_l2[sk]))))
-                * inv_f_sum * inv_n_sum * inv_n_sum * M_Q0_sq * (arb(4) * Delta_a * Delta_a)
+            pr_terms = _up_mul(wt_sk, _up_mul(V_tot_l2_hi[i], V_tot_l2_hi[sk]))
+            pr_sum_a = (arb(float(np.sum(pr_terms))) + arb(len(sk)) / arb(2**1073)) * inv_f_sum
+            pruned_bound = (
+                pruned_bound + pr_sum_a * M_Q0_sq * (arb(4) * Delta_a * Delta_a)
             ).upper()
         act_j = js[keep]
         na = len(act_j)
@@ -1230,26 +1389,32 @@ def step3b_compute_HG_head(
     # For each row a, there are exactly n_b[a] odd (a + b <= N) entries, and sum_b |R_ex[b]| <= M_K0^4.
     gamma_acc_a = gamma_arb(n_chunks + 68)
     inv_pvs_a = (arb(1) / (arb(1) - gamma_arb(n_chunks + 66))).upper()
-    sum_abs_C_hi = (arb(float(np.sum(np.abs(C_mid)))) * inv_n_sum * inv_n_sum).upper()
+    eta_pvs_a = (arb(2 * n_active_pairs) / arb(2**1073)).upper()
+    eta_c_sum_a = (arb((N + 1) * (N + 1)) / arb(2**1073)).upper()
+    sum_abs_C_hi = ((arb(float(np.sum(np.abs(C_mid)))) + eta_c_sum_a) * inv_n_sum * inv_n_sum).upper()
     e_fft_tot = arb(0)
     for a in range(N + 1):
         nb_a = arb(len(range(1 - (a % 2), N - a + 1, 2)))
-        sw_a = (arb(float(pair_V_sum[a])) * inv_pvs_a).upper()
+        sw_a = ((arb(float(pair_V_sum[a])) + eta_pvs_a) * inv_pvs_a).upper()
         e_fft_tot = (
             e_fft_tot
             + sw_a * (nb_a * e_R_inf_a + gamma_acc_a * (M_Q0_sq + nb_a * e_R_inf_a) + eps_d2_a * M_Q0_sq)
         ).upper()
-    e_fft_tot = (e_fft_tot + arb(4) * UNIT_R * sum_abs_C_hi).upper()
+    e_fft_tot = (e_fft_tot + arb(4) * UNIT_R * sum_abs_C_hi + arb(1) / arb(2**1020)).upper()
     # Zero-node float rounding err in alpha_jn and eta_kn (explicitly computed, no magic constant!)
     gamma_fz_a = gamma_arb(F_FREQ + 16)
-    e_alpha_fl = (
-        arb(float(np.sum((np.abs(Vd) @ np.abs(p0_4)) * np.array([abs(float(V0_z[j])) if j % 2 == 1 else 0.0 for j in range(N + 1)]))))
-        * arb(2) * Delta_a * inv_f_sum * inv_n_sum
-    ).upper()
+    e_alpha_fl = arb(0)
+    alpha_abs_v = np.abs(Vd) @ np.abs(p0_4)
+    for j in range(1, N + 1, 2):
+        e_alpha_fl = (
+            e_alpha_fl + (arb(float(alpha_abs_v[j])) + arb(10) * eta_f_sum) * abs(V0_z[j]).upper()
+        ).upper()
+    e_alpha_fl = (e_alpha_fl * arb(2) * Delta_a * inv_f_sum * inv_n_sum + arb(1) / arb(2**1050)).upper()
     vd0_abs = float(np.sum(np.abs(Vd[0]) * np.abs(p0_3)))
     e_eta_fl = (
-        arb(vd0_abs) * sum((abs(t_k[k]).upper() for k in range(1, N + 1, 2)), arb(0))
+        (arb(vd0_abs) + arb(10) * eta_f_sum) * arb(max_p_entry) * sum((abs(t_k[k]).upper() for k in range(1, N + 1, 2)), arb(0))
         * arb(8) * inv_f_sum
+        + arb(1) / arb(2**1050)
     ).upper()
     eps_d2_lin_a = (abs(arb(d2_f) - arb(2) * Delta_a) / arb(d2_f)).upper()
     z_mid_abs = sum((abs(z).upper() for z in zero_corr_a + zero_corr_b), arb(0))
@@ -1279,7 +1444,7 @@ def step3b_compute_HG_head(
                 pn[3:] += p3_f * pa[:-3]
                 pa = pn
         # Since ||P_G||_1 = 1, convolution by P_G^a preserves L1 norm!
-        e_eval_g = (arb(4) * gamma_eval_a * sum_abs_C_hi).upper()
+        e_eval_g = (arb(4) * gamma_eval_a * sum_abs_C_hi + arb(1) / arb(2**1040)).upper()
         e_eval_tot = max(e_eval_tot, e_eval_g)
         H_G_list.append([arb(float(H_g[n])) if n % 2 == 1 else arb(0) for n in range(N + 1)])
 
