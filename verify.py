@@ -66,6 +66,13 @@ RHO_MIN = Q(10**8 - 1, 10**8)  # Fatou radial limit box [1 - 1e-8, 1]
 UNIT_R = arb(1) / arb(2**53)
 
 
+def gamma_arb(n: int) -> arb:
+    """Outward-rounded Higham constant gamma_n = n*u / (1 - n*u)."""
+    nu = arb(n) * UNIT_R
+    assert arb_upper_f(nu) < 1.0
+    return (nu / (arb(1) - nu)).upper()
+
+
 def fmt_floor(x: arb, digits: int = 12) -> str:
     """Strictly lower-rounded decimal string from an arb ball (exact integer floor)."""
     lo_q = arb_to_frac_lower(x)
@@ -794,11 +801,15 @@ def compute_certified_V(params: dict, r_mk: list[dict[int, Q]], pi_a: arb) -> tu
     return V_mid, V_rad, V0_z, arb(max_spot_abs), arb(V_err_l2)
 
 
-def compute_certified_p(params: dict, pi_a: arb) -> tuple[np.ndarray, np.ndarray, list[arb], arb]:
-    """Compute p_k(u_n) for k=0..N, n=1..F with rigorous float64 rounding radius.
+def compute_certified_p(params: dict, pi_a: arb) -> tuple[np.ndarray, np.ndarray, list[arb], arb, arb, arb]:
+    """Compute p_k(u_n) for k=0..N, n=1..F with uniform certified error bound.
 
-    Uses spatial grid v * h_x, -K_X <= v <= K_X (folded to v = 0..K_X by parity!),
-    and exact closed-form t_k = Delta * phi(0) * p_k'(0) in flint.arb.
+    Evaluates the ENTIRE weighted Hermite table psi_k(x_v) * w_x(x_v) for all
+    k=0..N, v=0..K_X directly in 1024-bit outward-rounded flint.arb (eliminating
+    any spot-check assumption on the 3-term recurrence), converts each entry to
+    IEEE-754 binary64 with proved rounding radius, uses exact closed-form
+    t_k = Delta * phi(0) * p_k'(0) in 1536-bit flint.arb, and cross-checks
+    8 full (k, n) sums in 1536-bit flint.arb.
     """
     N = params["N"]
     ell_f = float(params["ell"])
@@ -806,28 +817,49 @@ def compute_certified_p(params: dict, pi_a: arb) -> tuple[np.ndarray, np.ndarray
     wB_f = float(params["wB"])
     hx_f = float(H_X)
     Delta_a = arb(2) * pi_a / arb(L_FREQ)
-    Delta_f = float(Delta_a.mid().str(20, radius=False))
-    rad_Delta = float(Delta_a.rad().str(10, radius=False)) + abs(Delta_f) * 2.0**(-52)
+    Delta_f = float(Delta_a)
+    rad_Delta_a = abs(arb(Delta_f) - Delta_a).upper()
     u_mach = 2.0 ** (-53)
 
-    # Folded grid x = 0, h_x, ..., A_x (2561 nodes)
+    # Folded grid x = 0, h_x, ..., A_x (2561 nodes; h_x = 1/128 exact in binary64)
     xv = np.arange(0, K_X + 1, dtype=np.float64) * hx_f
-    wt = np.full_like(xv, 2.0 * hx_f)
-    wt[0] = hx_f  # v=0 counted once!
-    wx = wt * np.exp(-0.5 * xv * xv) / math.sqrt(2.0 * math.pi)
     Bg = ell_f * xv.copy()
     for l, b in enumerate(bs_f, 1):
         Bg += b * np.sin(wB_f * l * xv)
 
-    # Compute orthonormal Hermite basis psi_k(x) * wx safely (scaled from k=0!)
+    # Uniformly evaluate ALL (N+1) x (K_X+1) entries of psi_k(x_v) * w_x(x_v)
+    # in 1024-bit outward-rounded flint.arb!
+    old_prec = ctx.prec
+    ctx.prec = 1024
+    pi_1k = arb.pi()
+    inv_s2pi_1k = (arb(2) * pi_1k) ** (arb(-1) / arb(2))
+    hx_1k = arb_from_q(H_X)
+    sqrt_k_1k = [arb(0)] + [arb(k).sqrt() for k in range(1, N + 1)]
+    inv_sqrt_k_1k = [arb(0)] + [arb(1) / sqrt_k_1k[k] for k in range(1, N + 1)]
     psix = np.zeros((N + 1, K_X + 1), dtype=np.float64)
-    psix[0] = wx
-    psix[1] = xv * wx
-    for k in range(2, N + 1):
-        psix[k] = (xv * psix[k - 1] - math.sqrt(k - 1) * psix[k - 2]) / math.sqrt(k)
+    max_psi_rad = arb(0)
+    for v in range(K_X + 1):
+        xa = arb(v) * hx_1k
+        wt_a = hx_1k if v == 0 else arb(2) * hx_1k
+        wxa = wt_a * (-xa * xa / arb(2)).exp() * inv_s2pi_1k
+        pp, pc = arb(0), wxa
+        psix[0, v] = float(pc)
+        r = pc.rad()
+        if r > max_psi_rad:
+            max_psi_rad = r
+        for k in range(1, N + 1):
+            pn = xa * pc if k == 1 else (xa * pc - sqrt_k_1k[k - 1] * pp) * inv_sqrt_k_1k[k]
+            pp, pc = pc, pn
+            psix[k, v] = float(pc)
+            r = pc.rad()
+            if r > max_psi_rad:
+                max_psi_rad = r
+    ctx.prec = old_prec
+    max_psi_rad = max_psi_rad.upper()
+    assert arb_upper_f(max_psi_rad) < 1e-100, f"Unexpected Hermite arb radius: {max_psi_rad}"
+    assert np.all(np.isfinite(psix)) and np.all(psix[0] > 0.0)
+    wx = psix[0]
 
-    # Note on float64 error in psix: evaluate across grid in 1536-bit arb (eliminating
-    # interval wrapping in the 3-term recurrence at x ~ 20)!
     u_f = np.arange(1, F_FREQ + 1, dtype=np.float64) * Delta_f
     sgn_d = np.array([1.0 if ((d // 2) % 2 == 0) else -1.0 for d in range(N + 1)])
     p_mid = np.zeros((N + 1, F_FREQ), dtype=np.float64)
@@ -837,12 +869,13 @@ def compute_certified_p(params: dict, pi_a: arb) -> tuple[np.ndarray, np.ndarray
         p_mid[0::2, blk:blk + 64] = sgn_d[0::2, None] * (psix[0::2] @ np.cos(ph).T)
         p_mid[1::2, blk:blk + 64] = sgn_d[1::2, None] * (psix[1::2] @ np.sin(ph).T)
 
-    # Sanity check discrete Hermite Bessel norm for all k=0..N and exactness for k<=100
+    # Sanity check discrete Hermite Bessel norm for all k=0..N and exactness for k<=50
     bessel_norms = np.sum((psix * psix) / wx[None, :], axis=1)
     assert float(np.max(bessel_norms)) <= 1.0 + 1e-6, f"Hermite Bessel norm > 1: {np.max(bessel_norms)}"
     assert float(np.max(np.abs(bessel_norms[:51] - 1.0))) < 1e-12, "Hermite norm drift for k<=50"
 
-    # Rigorous spot-check of p_mid against PURE 1536-bit flint.arb direct summation!
+    # Independent cross-check of full p_mid sum at 8 random/boundary (k, n) pairs
+    # and float(pc) rounding accuracy on those full rows in 1536-bit flint.arb!
     old_prec = ctx.prec
     ctx.prec = 1536
     pi_hi = arb.pi()
@@ -853,23 +886,6 @@ def compute_certified_p(params: dict, pi_a: arb) -> tuple[np.ndarray, np.ndarray
     ell_a = arb_from_q(params["ell"])
     bs_a = [arb_from_q(b) for b in params["bs"]]
     wB_a = arb_from_q(params["wB"])
-    # Check psi_k(x) * wx recurrence stability at k=100,300,500,750,N across grid (stride 32)!
-    max_psi_err = 0.0
-    for v in range(0, K_X + 1, 32):
-        xa = arb(v) * hx_a
-        wt_a = hx_a if v == 0 else arb(2) * hx_a
-        wxa = wt_a * (-xa * xa / arb(2)).exp() * inv_s2pi_a
-        pp, pc = arb(0), wxa
-        for k in range(1, N + 1):
-            pn = xa * pc if k == 1 else (xa * pc - arb(k - 1).sqrt() * pp) / arb(k).sqrt()
-            pp, pc = pc, pn
-            if k in (100, 300, 500, 750, N):
-                ref = float(pc.mid().str(20, radius=False))
-                rad = float(pc.rad().str(10, radius=False))
-                err = abs(psix[k, v] - ref) + rad
-                if err > max_psi_err:
-                    max_psi_err = err
-    # Also check full sum at 8 random/boundary (k, n) pairs in 1536-bit arb!
     test_pairs = [(int(rng.integers(0, N + 1)), int(rng.integers(1, F_FREQ + 1))) for _ in range(6)]
     test_pairs += [(0, 1), (N, F_FREQ)]
     max_p_diff = 0.0
@@ -890,11 +906,13 @@ def compute_certified_p(params: dict, pi_a: arb) -> tuple[np.ndarray, np.ndarray
         pp, pc = arb(0), wx_all[v]
         if 0 in psix_rows:
             psix_rows[0].append(pc)
+            assert abs(arb(psix[0, v]) - pc).upper() <= arb(2) * UNIT_R * arb(abs(psix[0, v])) + arb(1) / arb(2**1073) + max_psi_rad
         for k in range(1, max_k + 1):
             pn = xa * pc if k == 1 else (xa * pc - arb(k - 1).sqrt() * pp) / arb(k).sqrt()
             pp, pc = pc, pn
             if k in psix_rows:
                 psix_rows[k].append(pc)
+                assert abs(arb(psix[k, v]) - pc).upper() <= arb(2) * UNIT_R * arb(abs(psix[k, v])) + arb(1) / arb(2**1073) + max_psi_rad
     for k, n in test_pairs:
         u_a = arb(n) * Delta_hi
         s = arb(0)
@@ -909,10 +927,9 @@ def compute_certified_p(params: dict, pi_a: arb) -> tuple[np.ndarray, np.ndarray
         if diff > max_p_diff:
             max_p_diff = diff
 
-    # Exact closed-form t_k = Delta * phi(0) * p_k'(0) for odd k = 1..N in PURE 192-bit arb!
+    # Exact closed-form t_k = Delta * phi(0) * p_k'(0) for odd k = 1..N in 1536-bit arb!
     t_k = [arb(0)] * (N + 1)
     phi0 = inv_s2pi_a
-    # Precompute e^{-(wB*l)^2 / 2}
     exp_wl = [(-(wB_a * arb(l)) ** 2 / arb(2)).exp() for l in range(1, 7)]
     wl_pow = [arb(1)] * 6
     sqrt_fact = arb(1)
@@ -929,21 +946,38 @@ def compute_certified_p(params: dict, pi_a: arb) -> tuple[np.ndarray, np.ndarray
             t_k[k] = Delta_hi * phi0 * val
     ctx.prec = old_prec
 
-    # Conservative proved float64 error allowance per p_k(u_n) entry:
-    # From Higham dot product bound gamma_{K_X+1} * sum_v |psix[k, v]| (<= 2.9e-13 * 1.1)
-    # plus phase error |u_n * Bg| * 8*u_mach <= 121 * 30 * 8 * 2^{-53} = 3.2e-12
-    # plus Hermite recurrence error (conservatively bounded by 100 * max_psi_err * (K_X+1), checked!).
-    l1_psix_max = float(np.max(np.sum(np.abs(psix), axis=1)))
-    max_bg = float(np.max(np.abs(Bg)))
-    gamma_kx = (K_X + 2) * u_mach / (1.0 - (K_X + 2) * u_mach)
-    # Note: observed max_psi_err is typically ~1e-16..1e-15; include explicit conservative allowance
-    err_p_entry = (
-        gamma_kx * l1_psix_max
-        + (F_FREQ * rad_Delta * max_bg + 16.0 * (F_FREQ * Delta_f) * max_bg * u_mach + 16.0 * u_mach) * l1_psix_max
-        + (2 * K_X + 2) * max(max_psi_err, 1e-15) * 10.0
-    )
-    assert max_p_diff < err_p_entry, f"Spot check violated p error bound: {max_p_diff} >= {err_p_entry}"
-    return p_mid, t_k, arb(err_p_entry), arb(max_p_diff)
+    # Uniform proved forward error bound per p_k(u_n) entry computed in flint.arb:
+    # 1. Weighted Hermite conversion error over ALL (k, v) from 1024-bit arb:
+    #    float(pc) rounds mid(pc) to nearest binary64 (<= u*|f|/(1-u) + 2^{-1074} + pc.rad()),
+    #    so |psix[k, v] - psi_k(x_v)*w_x(x_v)| <= 2*u*|psix[k, v]| + 2^{-1073} + max_psi_rad.
+    # 2. Bg(x_v) error (xv and wB*l*xv are exact dyadic rationals; <= 16*u*(|ell|*A_x + sum|b_l|)).
+    # 3. Phase u_n * Bg(x_v) error + libm cos/sin (<= 2*u) error.
+    # 4. Higham dot product bound gamma_{K_X + 2} over K_X + 1 terms.
+    gamma_kx_a = gamma_arb(K_X + 2)
+    l1_psix_max_a = (arb(float(np.max(np.sum(np.abs(psix), axis=1)))) / (arb(1) - gamma_kx_a)).upper()
+    l1_psi_err_a = (
+        arb(2) * UNIT_R * l1_psix_max_a
+        + arb(K_X + 1) * (arb(1) / arb(2**1073) + max_psi_rad)
+    ).upper()
+    bg_err_a = (
+        arb(16) * UNIT_R * (
+            arb_from_q(abs(params["ell"]) * K_X * H_X)
+            + sum((arb_from_q(abs(b)) for b in params["bs"]), arb(0))
+        )
+    ).upper()
+    max_bg_a = (arb(float(np.max(np.abs(Bg)))) + bg_err_a).upper()
+    abs_df_a = abs(arb(Delta_f)).upper()
+    u_max_fl_a = (arb(F_FREQ) * abs_df_a).upper()
+    u_max_err_a = (arb(F_FREQ) * rad_Delta_a + u_max_fl_a * UNIT_R).upper()
+    delta_ph_a = (u_max_fl_a * bg_err_a + u_max_err_a * max_bg_a + UNIT_R * u_max_fl_a * max_bg_a).upper()
+    one_p_2u = (arb(1) + arb(2) * UNIT_R).upper()
+    err_p_entry_a = (
+        gamma_kx_a * one_p_2u * l1_psix_max_a
+        + (delta_ph_a + arb(2) * UNIT_R) * l1_psix_max_a
+        + l1_psi_err_a * one_p_2u
+    ).upper()
+    assert arb(max_p_diff) < err_p_entry_a, f"Spot check violated p error bound: {max_p_diff} >= {err_p_entry_a}"
+    return p_mid, t_k, err_p_entry_a, arb(max_p_diff), max_psi_rad
 
 
 def radix2_fft_batch(x: np.ndarray, inverse: bool = False) -> np.ndarray:
@@ -1015,15 +1049,19 @@ def step3b_compute_HG_head(
     eta = (arb(N + 1).sqrt() * (err_info["ex_N"] + err_info["tx_N"] + err_p_entry)).upper()
     tau_eta = ((arb(1) + eta) ** 4 - arb(1)).upper()
     c_a = (arb(2) / pi_a).sqrt()
-    # b_j bounds using actual certified L1 sum of |Vtilde_j(n*Delta)| (Peng head-errors.tex line 190!)
+    # b_j bounds using actual certified L1 sum of |Vtilde_j(n*Delta)| (inflated for float sum rounding)
     # b_j = 2 * c * Delta * tau_eta * sum_{n=1}^F |Vtilde_j(n*Delta)|
     V_l1_sum = np.sum(np.abs(V_mid) + V_rad, axis=1)
-    b_list = [(arb(2) * c_a * Delta_a * tau_eta * arb(float(V_l1_sum[j]))).upper() for j in range(N + 1)]
+    inv_f_sum = (arb(1) / (arb(1) - gamma_arb(F_FREQ + 2))).upper()
+    b_list = [(arb(2) * c_a * Delta_a * tau_eta * arb(float(V_l1_sum[j])) * inv_f_sum).upper() for j in range(N + 1)]
 
     # Exact Parseval-tight Higham float64 FFT error bound on R_{uv}(z) = K_{uv}(z)^4 mod z^{N+1}
+    # Computed directly in outward-rounded flint.arb, including initial fl(pu * p_mid) rounding
+    # and float64 rounding in evaluating ||p(u)||_2!
     L = 11
-    c_fft = 100.0
-    u_mach = 2.0 ** (-53)
+    c_fft = 100
+    assert ((arb(1) + arb(82) * UNIT_R) ** L - arb(1)).upper() <= arb(c_fft * L) * UNIT_R
+    gamma_fft_a = (arb(c_fft * L) * UNIT_R).upper()
     p_col_l2 = np.sqrt(np.sum(p_mid ** 2, axis=0))
     max_pl2 = float(np.max(p_col_l2))
     assert max_pl2 <= 1.0 + 1e-6, f"Parseval violated: max ||p(u)||_2 = {max_pl2}"
@@ -1034,15 +1072,36 @@ def step3b_compute_HG_head(
     prune_tol = 1e-16
     pruned_bound = arb(0)
 
-    M_K = max_pl2 * max_pl2 * (1.0 + 16.0 * u_mach)
-    s_nfft = math.sqrt(nfft)
-    e_Kf_l2 = c_fft * L * u_mach * s_nfft * M_K
-    e_kf2_l2 = 2.0 * M_K * e_Kf_l2 + (1.0 + 8.0 * u_mach) * e_Kf_l2 * e_Kf_l2 + 8.0 * u_mach * s_nfft * M_K * M_K
-    e_Q_l2 = (e_kf2_l2 + c_fft * L * u_mach * (s_nfft * M_K * M_K + e_kf2_l2)) / s_nfft + u_mach * (M_K * M_K + e_kf2_l2 / s_nfft)
-    M_Q = M_K * M_K
-    e_Qf_l2 = c_fft * L * u_mach * s_nfft * (M_Q + e_Q_l2) + s_nfft * e_Q_l2
-    e_qf2_l2 = 2.0 * M_Q * e_Qf_l2 + (1.0 + 8.0 * u_mach) * e_Qf_l2 * e_Qf_l2 + 8.0 * u_mach * s_nfft * M_Q * M_Q
-    e_R_inf = (e_qf2_l2 + c_fft * L * u_mach * (s_nfft * M_Q * M_Q + e_qf2_l2)) / s_nfft + u_mach * (M_Q * M_Q + e_qf2_l2 / s_nfft)
+    inv_n_sum = (arb(1) / (arb(1) - gamma_arb(N + 2))).upper()
+    M_K0_a = (arb(max_pl2) * arb(max_pl2) * inv_n_sum / ((arb(1) - UNIT_R) ** 2)).upper()
+    assert arb_upper_f(M_K0_a) <= 1.0 + 2e-6, f"M_K0 bound violated: {M_K0_a}"
+    M_K_a = ((arb(1) + UNIT_R) * M_K0_a).upper()
+    e_K0_l2_a = (UNIT_R * M_K0_a).upper()
+    s_nfft_a = arb(nfft).sqrt().upper()
+    e_Kf_l2_a = (gamma_fft_a * s_nfft_a * M_K_a + s_nfft_a * e_K0_l2_a).upper()
+    M_K0_sq = (M_K0_a * M_K0_a).upper()
+    e_kf2_l2_a = (
+        (arb(2) + arb(8) * UNIT_R) * M_K0_a * e_Kf_l2_a
+        + (arb(1) + arb(4) * UNIT_R) * e_Kf_l2_a * e_Kf_l2_a
+        + arb(4) * UNIT_R * s_nfft_a * M_K0_sq
+    ).upper()
+    e_Q_l2_a = (
+        (e_kf2_l2_a + gamma_fft_a * (s_nfft_a * M_K0_sq + e_kf2_l2_a)) / s_nfft_a
+        + UNIT_R * (M_K0_sq + e_kf2_l2_a / s_nfft_a)
+    ).upper()
+    M_Q0_a = M_K0_sq
+    M_Q0_sq = (M_Q0_a * M_Q0_a).upper()
+    e_Qf_l2_a = (gamma_fft_a * s_nfft_a * (M_Q0_a + e_Q_l2_a) + s_nfft_a * e_Q_l2_a).upper()
+    e_qf2_l2_a = (
+        (arb(2) + arb(8) * UNIT_R) * M_Q0_a * e_Qf_l2_a
+        + (arb(1) + arb(4) * UNIT_R) * e_Qf_l2_a * e_Qf_l2_a
+        + arb(4) * UNIT_R * s_nfft_a * M_Q0_sq
+    ).upper()
+    e_R_inf_a = (
+        (e_qf2_l2_a + gamma_fft_a * (s_nfft_a * M_Q0_sq + e_qf2_l2_a)) / s_nfft_a
+        + UNIT_R * (M_Q0_sq + e_qf2_l2_a / s_nfft_a)
+    ).upper()
+    e_R_inf = arb_upper_f(e_R_inf_a)
     # Spot-check actual R error on 10 random pairs against PURE flint.arb arb_poly!
     rng = np.random.default_rng(28713)
     max_R_spot = 0.0
@@ -1068,28 +1127,21 @@ def step3b_compute_HG_head(
             d = abs(R_f[b] - rf_a) + float(rp[b].rad().str(10, radius=False))
             if d > max_R_spot:
                 max_R_spot = d
-    assert max_R_spot < e_R_inf, f"Spot check violated R FFT error bound: {max_R_spot} >= {e_R_inf}"
+    assert arb(max_R_spot) < e_R_inf_a, f"Spot check violated R FFT error bound: {max_R_spot} >= {e_R_inf_a}"
 
     # Main triangular loop over active pairs (i, j), i <= j!
     t0 = time.time()
     n_active_pairs = 0
     n_pruned_pairs = 0
-    # Pre-scale V_mid by (2 * Delta)^2? Notice in Peng's convention:
-    # A_{a, beta} = c * 2 * Delta * sum_{u>0} Vtilde_a(u) prod p + zero-node.
-    # So A_{a, beta}^2 * (pi/2) = 4 * Delta^2 * sum_{u, v > 0} Vtilde_a(u) Vtilde_a(v) prod p_u p_v!
-    d4_f = float((arb(4) * Delta_a * Delta_a).mid().str(20, radius=False))
+    n_chunks = 0
     # Multiply V_mid by 2*Delta_f so C_mid includes 4*Delta^2 automatically!
-    d2_f = 2.0 * float(Delta_a.mid().str(20, radius=False))
+    d2_f = 2.0 * float(Delta_a)
+    eps_d2_a = (abs(arb(d2_f) * arb(d2_f) - arb(4) * Delta_a * Delta_a) / (arb(d2_f) * arb(d2_f))).upper()
     Vd = V_mid * d2_f
-    Vd_r = V_rad * d2_f
     # Keep track of active norm weight sum for FFT error propagation
     pair_V_sum = np.zeros(N + 1, dtype=np.float64)
-    # Use numpy's rfft ONLY? NO — use our explicit radix2_fft_batch so Higham bound holds strictly!
-    # Wait: batch row-by-row using radix2_fft_batch (exact power-of-2 Cooley-Tukey)!
-    # Keep ONLY j >= i with V_l2[i] * V_l2[j] >= prune_tol
     pad_buf = np.zeros((F_FREQ, nfft), dtype=np.float64)
     for i in range(F_FREQ):
-        # Active j >= i
         if V_l2[i] == 0.0:
             n_pruned_pairs += F_FREQ - i
             continue
@@ -1099,9 +1151,12 @@ def step3b_compute_HG_head(
         if not np.all(keep):
             sk = js[~keep]
             n_pruned_pairs += len(sk)
-            # Pruned pair contributes at most 4*Delta^2 * wt * V_l2[i] * V_l2[j] to L1 norm!
+            # Pruned pair contributes at most 4*Delta^2 * wt * ||V_i||_2 * ||V_j||_2 * M_K0^4 to L1 norm!
             wt_sk = np.where(sk == i, 1.0, 2.0)
-            pruned_bound += arb(float(np.sum(wt_sk * (V_l2[i] + V_r_l2[i]) * (V_l2[sk] + V_r_l2[sk])))) * (arb(4) * Delta_a * Delta_a)
+            pruned_bound += (
+                arb(float(np.sum(wt_sk * (V_l2[i] + V_r_l2[i]) * (V_l2[sk] + V_r_l2[sk]))))
+                * inv_f_sum * inv_n_sum * inv_n_sum * M_Q0_sq * (arb(4) * Delta_a * Delta_a)
+            ).upper()
         act_j = js[keep]
         na = len(act_j)
         if na == 0:
@@ -1112,6 +1167,8 @@ def step3b_compute_HG_head(
         for s0 in range(0, na, 64):
             cj = act_j[s0:s0 + 64]
             m = len(cj)
+            assert m <= 64
+            n_chunks += 1
             K_pad = pad_buf[:m]
             K_pad.fill(0.0)
             K_pad[:, :N + 1] = (pu[:, None] * p_mid[:, cj]).T
@@ -1158,34 +1215,51 @@ def step3b_compute_HG_head(
     # Propagate ALL numerical & analytic errors into E_head!
     # 1. Analytic head error (eq:head-total-error):
     sum_arb_sq = sum(((err_info["alpha"][j] + err_info["varrho"][j] + b_list[j]) ** 2 for j in range(N + 1)), arb(0))
-    # Also include V_rad (float64 error in Vtilde_j(u_n)) in the Hermite array L2 error:
-    # A_{j, beta} error from V_rad is <= 2 * Delta * sqrt(sum_n V_rad[j, n]^2) * sqrt(F)? No, by Cauchy-Schwarz on u:
-    # <= 2 * Delta * sqrt(F) * err_V_l2 (very conservative!).
-    v_arr_err = (arb(2) * Delta_a * arb(F_FREQ).sqrt() * c_a * err_V_l2).upper()
+    # Also include V_rad (float64 error in Vtilde_j(u_n)) in the Hermite array L2 error,
+    # retaining the (1 + eta)^4 cross-factor from ||p_mid(u_n)||_2^4 <= (1 + eta)^4!
+    v_arr_err = (arb(2) * Delta_a * arb(F_FREQ).sqrt() * c_a * err_V_l2 * ((arb(1) + eta) ** 4)).upper()
     delta_tot = (err_info["delta_ph"] + sum_arb_sq.sqrt() + v_arr_err).upper()
     E_analytic = (pi_a / arb(2) * delta_tot * (arb(2) + delta_tot)).upper()
 
-    # 2. Floating-point FFT + matmul rounding error on C_mid summed over all odd (a+b <= N):
-    # Matmul W_blk @ R adds at most gamma_{F} * sum |W_blk| * (1.01) per entry -> summed over (a,b) odd <= N
-    # Using exact bound: sum_{a=0}^N pair_V_sum[a] * (e_R_inf + gamma_F * M_K^4) * (number of b <= N - a odd <= (N+1)/2)!
-    # Even tighter: sum_b |R_exact[b]| <= M_K^4, so matmul err per (a, b) summed over b is <= gamma_F * pair_V_sum[a] * M_K^4!
-    gamma_F = (F_FREQ + 2) * u_mach / (1.0 - (F_FREQ + 2) * u_mach)
-    sum_abs_C = float(np.sum(np.abs(C_mid)))
-    pvs_sum = float(np.sum(pair_V_sum)) * (1.0 + 8.0 * F_FREQ * u_mach)
-    e_fft_tot = (
-        arb(pvs_sum) * (arb(e_R_inf * (N + 1) / 2.0) + arb(gamma_F * (M_K ** 4 + (N + 1) * e_R_inf)))
-        + arb(4.0 * u_mach * sum_abs_C)
-    ).upper()
+    # 2. Floating-point FFT + matmul + actual chunked-addition rounding error on C_mid
+    # summed over all odd (a + b <= N):
+    # Inside each chunk (m <= 64): Vd scaling <= 2u, W_blk product <= u, matmul <= gamma_{64}.
+    # Across all n_chunks sequential updates `C_mid += W_blk @ R`: <= gamma_{n_chunks}.
+    # By Higham Lemma 3.3, combined relative factor <= gamma_{n_chunks + 68}, plus exact
+    # eps_d2_a for |d2_f^2 - 4*Delta^2| / d2_f^2.
+    # For each row a, there are exactly n_b[a] odd (a + b <= N) entries, and sum_b |R_ex[b]| <= M_K0^4.
+    gamma_acc_a = gamma_arb(n_chunks + 68)
+    inv_pvs_a = (arb(1) / (arb(1) - gamma_arb(n_chunks + 66))).upper()
+    sum_abs_C_hi = (arb(float(np.sum(np.abs(C_mid)))) * inv_n_sum * inv_n_sum).upper()
+    e_fft_tot = arb(0)
+    for a in range(N + 1):
+        nb_a = arb(len(range(1 - (a % 2), N - a + 1, 2)))
+        sw_a = (arb(float(pair_V_sum[a])) * inv_pvs_a).upper()
+        e_fft_tot = (
+            e_fft_tot
+            + sw_a * (nb_a * e_R_inf_a + gamma_acc_a * (M_Q0_sq + nb_a * e_R_inf_a) + eps_d2_a * M_Q0_sq)
+        ).upper()
+    e_fft_tot = (e_fft_tot + arb(4) * UNIT_R * sum_abs_C_hi).upper()
     # Zero-node float rounding err in alpha_jn and eta_kn (explicitly computed, no magic constant!)
-    e_alpha_fl = float(np.sum((np.abs(Vd) @ p0_4) * 0.0 + (np.abs(Vd) @ np.abs(p0_4)) * np.array([abs(float(V0_z[j].mid().str(15, radius=False))) if j % 2 == 1 else 0.0 for j in range(N + 1)]))) * 2.0 * float(Delta_a.mid().str(15, radius=False))
+    gamma_fz_a = gamma_arb(F_FREQ + 16)
+    e_alpha_fl = (
+        arb(float(np.sum((np.abs(Vd) @ np.abs(p0_4)) * np.array([abs(float(V0_z[j])) if j % 2 == 1 else 0.0 for j in range(N + 1)]))))
+        * arb(2) * Delta_a * inv_f_sum * inv_n_sum
+    ).upper()
     vd0_abs = float(np.sum(np.abs(Vd[0]) * np.abs(p0_3)))
-    e_eta_fl = vd0_abs * sum(abs(float(t_k[k].mid().str(15, radius=False))) for k in range(1, N + 1, 2)) * 8.0
+    e_eta_fl = (
+        arb(vd0_abs) * sum((abs(t_k[k]).upper() for k in range(1, N + 1, 2)), arb(0))
+        * arb(8) * inv_f_sum
+    ).upper()
+    eps_d2_lin_a = (abs(arb(d2_f) - arb(2) * Delta_a) / arb(d2_f)).upper()
+    z_mid_abs = sum((abs(z).upper() for z in zero_corr_a + zero_corr_b), arb(0))
     e_zero_tot = (
         sum((z.rad() for z in zero_corr_a + zero_corr_b), arb(0))
-        + arb(gamma_F * (e_alpha_fl + e_eta_fl) + 64.0 * u_mach * (float(sum(abs(float(z.mid().str(15, radius=False))) for z in zero_corr_a + zero_corr_b)) + 1e-18))
+        + (gamma_fz_a + eps_d2_lin_a) * (e_alpha_fl + e_eta_fl)
+        + arb(64) * UNIT_R * (z_mid_abs + arb("1e-18"))
     ).upper()
     # Evaluate H_G(z) for each P_G component with explicit L1-norm rounding bound!
-    gamma_N = (N + 2) * u_mach / (1.0 - (N + 2) * u_mach)
+    gamma_eval_a = gamma_arb(8 * N + 16)
     H_G_list = []
     e_eval_tot = arb(0)
     for _, Pd in params["g_comps"]:
@@ -1205,7 +1279,7 @@ def step3b_compute_HG_head(
                 pn[3:] += p3_f * pa[:-3]
                 pa = pn
         # Since ||P_G||_1 = 1, convolution by P_G^a preserves L1 norm!
-        e_eval_g = arb(4.0 * (gamma_N + (N + 1) * 8.0 * u_mach) * sum_abs_C).upper()
+        e_eval_g = (arb(4) * gamma_eval_a * sum_abs_C_hi).upper()
         e_eval_tot = max(e_eval_tot, e_eval_g)
         H_G_list.append([arb(float(H_g[n])) if n % 2 == 1 else arb(0) for n in range(N + 1)])
 
@@ -1213,11 +1287,12 @@ def step3b_compute_HG_head(
     stats = {
         "n_active_pairs": n_active_pairs,
         "n_pruned_pairs": n_pruned_pairs,
+        "n_chunks": n_chunks,
         "pruned_bound": pruned_bound,
         "delta_tot": delta_tot,
         "E_analytic": E_analytic,
         "e_fft_tot": e_fft_tot,
-        "e_R_inf": arb(e_R_inf),
+        "e_R_inf": e_R_inf_a,
         "max_R_spot": arb(max_R_spot),
         "elapsed_s": time.time() - t0,
         "C10": float(C_mid[1, 0]),
@@ -1456,7 +1531,8 @@ def step4_tail_C4(params: dict, pi_a: arb) -> tuple[arb, arb, dict]:
         Bd[3] += -b * (w ** 3) * c_
         Bd[4] += b * (w ** 4) * s
 
-    # Build local weight arrays w_i(x) and parity (odd if sum d*e is odd!)
+    # Build local weight arrays w_i(x) and parity!
+    # Because B(x) is odd, B^{(d)}(-x) = (-1)^{d+1} B^{(d)}(x), so parity is sum (d + 1)*e mod 2.
     w_arr = np.zeros((len(local_list), K_xe + 1), dtype=np.float64)
     w_par = np.zeros(len(local_list), dtype=np.int64)
     for i, lt in enumerate(local_list):
@@ -1464,9 +1540,25 @@ def step4_tail_C4(params: dict, pi_a: arb) -> tuple[arb, arb, dict]:
         par = 0
         for d, e in lt:
             val *= Bd[d] ** e
-            par += d * e
+            par += (d + 1) * e
         w_arr[i] = val * wx
         w_par[i] = par % 2
+    # Self-check every local weight's parity at x = +/-0.61
+    x_t = 0.61
+    def _Bd_sc(xv_, d_):
+        if d_ == 0: return ell_f * xv_ + sum(b * math.sin(wB_f * l * xv_) for l, b in enumerate(bs_f, 1))
+        res = ell_f if d_ == 1 else 0.0
+        for l, b in enumerate(bs_f, 1):
+            w = wB_f * l
+            if d_ == 1: res += b * w * math.cos(w * xv_)
+            elif d_ == 2: res -= b * (w ** 2) * math.sin(w * xv_)
+            elif d_ == 3: res -= b * (w ** 3) * math.cos(w * xv_)
+            elif d_ == 4: res += b * (w ** 4) * math.sin(w * xv_)
+        return res
+    for i, lt in enumerate(local_list):
+        vp = math.prod(_Bd_sc(x_t, d) ** e for d, e in lt)
+        vm = math.prod(_Bd_sc(-x_t, d) ** e for d, e in lt)
+        assert abs(vm - ((-1) ** int(w_par[i])) * vp) <= 1e-12 * max(1.0, abs(vp)), f"Local parity mismatch: {lt}"
 
     # Compute local transforms phi_i(n * Delta_0) using real/imag parts!
     # Parity: even w_i -> real (cos), odd w_i -> pure imag (i sin)!
@@ -1576,7 +1668,8 @@ def step4_tail_C4(params: dict, pi_a: arb) -> tuple[arb, arb, dict]:
         # Filter scalar signatures used at this radius
         used_sc = sorted({sc_id for (p, s) in [(p, s) for p in range(5) for s in range(5 - p) if p + s > 0] for (sc_id, _) in grouped[(ri, p, s)].keys()})
         # Build g_arr and compute g_hat(t) = (1/(2pi)) int g(s) e^{-its} ds
-        # Parity: h + sum(d*e) mod 2!
+        # Parity: because U(s) is odd, U^{(d)}(-s) = (-1)^{d+1} U^{(d)}(s),
+        # exp(-U(s)^2/(1+r)) is even, and U(s)^h has parity h, so total parity is h + sum((d+1)*e) mod 2!
         inv_2pi = 1.0 / (2.0 * math.pi)
         exp_U = np.exp(-(Ud[0] ** 2) / float(1 + rq))
         g_arr = np.zeros((len(used_sc), K_se + 1), dtype=np.float64)
@@ -1588,9 +1681,26 @@ def step4_tail_C4(params: dict, pi_a: arb) -> tuple[arb, arb, dict]:
             par = h
             for d, e in ut:
                 val = val * (Ud[d] ** e)
-                par += d * e
+                par += (d + 1) * e
             g_arr[idx] = val * wts * inv_2pi
             g_par[idx] = par % 2
+        if ri == 0:
+            s_t = 0.73
+            def _Ud_sc(sv_, d_):
+                if d_ == 0: return sv_ + sum(a * math.sin(wU_f * l * sv_) for l, a in enumerate(as_f, 1))
+                res = 1.0 if d_ == 1 else 0.0
+                for l, a in enumerate(as_f, 1):
+                    w = wU_f * l
+                    if d_ == 1: res += a * w * math.cos(w * sv_)
+                    elif d_ == 2: res -= a * (w ** 2) * math.sin(w * sv_)
+                    elif d_ == 3: res -= a * (w ** 3) * math.cos(w * sv_)
+                    elif d_ == 4: res += a * (w ** 4) * math.sin(w * sv_)
+                return res
+            for idx, sid in enumerate(used_sc):
+                h, ut = scalar_list[sid]
+                gp = (_Ud_sc(s_t, 0) ** h) * math.prod(_Ud_sc(s_t, d) ** e for d, e in ut)
+                gm = (_Ud_sc(-s_t, 0) ** h) * math.prod(_Ud_sc(-s_t, d) ** e for d, e in ut)
+                assert abs(gm - ((-1) ** int(g_par[idx])) * gp) <= 1e-12 * max(1.0, abs(gp)), f"Scalar parity mismatch: {(h, ut)}"
         ghat = np.zeros((len(used_sc), nf_tot), dtype=np.complex128)
         for blk in range(0, nf_tot, 256):
             tb = tf[blk:blk + 256]
@@ -1819,7 +1929,8 @@ def step4_tail_C4(params: dict, pi_a: arb) -> tuple[arb, arb, dict]:
 
     tail_G = (C4_tot / (arb(14) * (arb(N) ** 7)).sqrt()).upper()
     info = {
-        "S_081": {f"{p}{s}": float(S_upper[(0, p, s)].upper().str(10, radius=False)) for p in range(5) for s in range(5 - p) if p + s > 0},
+        "S_081": {f"{p}{s}": fmt_ceil(S_upper[(0, p, s)], 2) for p in range(5) for s in range(5 - p) if p + s > 0},
+        "S_all": {f"{int(RADII_NUM[ri])}_{p}{s}": fmt_ceil(S_upper[(ri, p, s)], 6) for ri in range(len(radii_q)) for p in range(5) for s in range(5 - p) if p + s > 0},
         "C4_per_G": [float(c.upper().str(12, radius=False)) for c in C4_per_G],
         "C4_tot": C4_tot,
         "elapsed_s": time.time() - t0,
@@ -1899,14 +2010,14 @@ def main() -> None:
           f"ex_N<={fmt_ceil(err_info['ex_N'], 15)}, tx_N<={fmt_ceil(err_info['tx_N'], 15)}", flush=True)
 
     V_mid, V_rad, V0_z, max_V_spot, err_V_l2 = compute_certified_V(params, r_mk, pi_a)
-    p_mid, t_k, err_p_entry, max_p_spot = compute_certified_p(params, pi_a)
+    p_mid, t_k, err_p_entry, max_p_spot, max_psi_rad = compute_certified_p(params, pi_a)
     print(f"[3b/5] Profiles certified: max_V_spot={fmt_ceil(max_V_spot, 18)}, err_V_l2<={fmt_ceil(err_V_l2, 16)}, "
-          f"max_p_spot={fmt_ceil(max_p_spot, 18)}, err_p_entry<={fmt_ceil(err_p_entry, 16)}", flush=True)
+          f"max_psi_rad<={max_psi_rad.upper().str(6, radius=False)}, max_p_spot={fmt_ceil(max_p_spot, 18)}, err_p_entry<={fmt_ceil(err_p_entry, 16)}", flush=True)
 
     H_G_list, E_head, h_stats = step3b_compute_HG_head(
         params, V_mid, V_rad, V0_z, p_mid, t_k, err_info, err_V_l2, err_p_entry, pi_a
     )
-    print(f"[3c/5] H_G head ({h_stats['n_active_pairs']} active / {h_stats['n_pruned_pairs']} pruned pairs, "
+    print(f"[3c/5] H_G head ({h_stats['n_active_pairs']} active / {h_stats['n_pruned_pairs']} pruned pairs, {h_stats['n_chunks']} chunks, "
           f"{h_stats['elapsed_s']:.1f}s): C10={h_stats['C10']:.10f}, C03={h_stats['C03']:.10f}, C30={h_stats['C30']:.10f}", flush=True)
     print(f"       E_head<={fmt_ceil(E_head, 15)} (E_analytic<={fmt_ceil(h_stats['E_analytic'], 15)}, "
           f"e_fft<={fmt_ceil(h_stats['e_fft_tot'], 15)}, pruned<={fmt_ceil(h_stats['pruned_bound'], 15)}, "
@@ -1916,8 +2027,8 @@ def main() -> None:
     print(f"[4/5] Mixed-energy tail ({t_stats['n_local']} local, {t_stats['n_scalar']} scalar, "
           f"{N_CIRCLE} panels, {t_stats['elapsed_s']:.1f}s): C4<={fmt_ceil(C4_tot, 6)}, "
           f"tail_G<={fmt_ceil(tail_G, 15)}", flush=True)
-    print(f"       S(0.81): S40<={t_stats['S_081']['40']:.2f}, S31<={t_stats['S_081']['31']:.2f}, "
-          f"S22<={t_stats['S_081']['22']:.2f}, S13<={t_stats['S_081']['13']:.2f}, S04<={t_stats['S_081']['04']:.2f}", flush=True)
+    print(f"       S(0.81): S40<={t_stats['S_081']['40']}, S31<={t_stats['S_081']['31']}, "
+          f"S22<={t_stats['S_081']['22']}, S13<={t_stats['S_081']['13']}, S04<={t_stats['S_081']['04']}", flush=True)
 
     # Combine mixture: H_mu = sum_g w_g H_G_g + H_lin
     H_mu = [H_lin[n] for n in range(N + 1)]

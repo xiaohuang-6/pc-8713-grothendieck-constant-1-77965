@@ -3,7 +3,7 @@
 This package contains a self-contained, independently verifiable **partial result** for `PC-8713` ("Exact real Grothendieck constant for bipartite XOR games"). It establishes the strictly certified rational upper bound
 
 $$
-K_G(\mathbb{R}) < \frac{35593}{20000} = 1.77965 \qquad \bigl(\text{verified interval ceiling } \le 1.77964966210223\bigr),
+K_G(\mathbb{R}) < \frac{35593}{20000} = 1.77965 \qquad \bigl(\text{verified interval ceiling } \le 1.77964964926946\bigr),
 $$
 
 strictly improving the prior certified upper-bound record $K_G(\mathbb{R}) < 1.779699192122820700 < 1.7797$ (`zenodo.25123671`, December 12, 2026) by more than $4.9 \times 10^{-5}$, Bo Peng's `arXiv:2610.24417v1` bound ($1.77987164$) by more than $2.2 \times 10^{-4}$, and Heilman–Jones–Malavolta's `arXiv:2610.10477v2` bound ($1.779893$) by more than $2.4 \times 10^{-4}$.
@@ -31,12 +31,14 @@ From this directory:
 python3 -B verify.py
 ```
 
-Expected exit status: `0`, ending with a deterministic `SUMMARY_JSON: {...}` line certifying `"bound_rational": "35593/20000"`, `"status": "PASS"`, and `"bound_decimal_upper": "1.779649662103"`. Typical wall time is ~4.8 minutes on a single CPU core.
+Expected exit status: `0`, ending with a deterministic `SUMMARY_JSON: {...}` line certifying `"bound_rational": "35593/20000"`, `"status": "PASS"`, and `"bound_decimal_upper": "1.779649649270"`. Typical wall time is ~5.0 minutes on a single CPU core.
 
 ## Reproduction and provenance
 
 Run `sh verify.sh` in this directory. The recorded output is in [check_output.txt](check_output.txt). The derivation is in [proof.md](proof.md) and the research summary in [log.md](log.md).
 
 [Timestamped research trajectory](trace/events.jsonl) includes the recoverable research tool calls, their outputs and final verification. Each row is one pair. Timestamps are in UTC. Earlier screening results need not be part of the proof. Event names beginning with A refer to Antigravity and C to Codex. The last row records a fresh run of the packaged check. Failed attempts are retained where logged. The source harness may have truncated output. External works may be represented by their locators. Private conversation, internal reasoning, unrelated operations, local identifiers and access details are excluded or redacted. Historical commands depend on session state and should not be executed.
+
+[Revision 1 trajectory](trace/revision_1_events.jsonl) records the revision-1 repair, recomputation, and clean-clone verification (the original `trace/events.jsonl` is preserved unchanged).
 
 Original text and data are offered under CC BY 4.0 and original code under Apache-2.0. External sources remain subject to their own terms.
