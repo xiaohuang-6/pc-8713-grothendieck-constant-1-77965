@@ -18,6 +18,7 @@ strictly improving the prior certified upper-bound record $K_G(\mathbb{R}) < 1.7
 | Bo Peng | Oct 2026 (`arXiv:2610.24417v1`) | Ren 5-var ($w_U=2, K_U=4, w_B=3/4, K_B=6$, deg-81 $P$, $N=403$) | $K_G(\mathbb{R}) < 44496791/25000000 = 1.77987164$ | Full LaTeX + `anc/` read |
 | Ali Uyar | Dec 5, 2026 (`zenodo.24852153`) | Improved lower & upper bounds (notes Ren deg-403 head ceiling $1.77966027$) | $1.77321150574 < K_G(\mathbb{R}) < 1.779706143292$ | Zenodo metadata description read (PDF not parsed) |
 | Kias Henry | Dec 12, 2026 (`zenodo.25123671`) | Dual $k=3,5$ smooth-cutoff ($U(s)=s$) + 37 linear ($M=1201$) | $K_G(\mathbb{R}) < 1.779699192122820700 < 1.7797$ | `VERIFIED_CERTIFICATE_M1201.txt`, `champion_mixture.txt`, paper intro read |
+| Du / Tiruviluamala (public candidates noted in `teorth/optimizationproblems` `10a.md`, Dec 2026) | Dec 2026 (non-refereed / pending independent replay) | Profile / renewal constructions | Reported $1.77966891$ / $1.7796664745$ | Public ledger metadata checked in review `#4497` |
 | Correia (lower-bound record) | Dec 19, 2026 (`zenodo.25426249`, v3.0) | Lower bound | $K_G(\mathbb{R}) \ge 10^{12}/563515105477 > 1.774575322437057$ | Zenodo metadata description read |
 | **This work** | Dec 2026 (`PC-8713`) | **5-var ($w_U=37/20, K_U=4, w_B=3/4, K_B=6$, deg-3 $P_G$) + 30 graded linear ($N=1001$)** | **$K_G(\mathbb{R}) < 35593/20000 = 1.77965$ ($\le 1.77964964146181$)** | Self-contained `verify.py` + `certificate_params.json` |
 
@@ -131,9 +132,9 @@ $$
 H_i(z) = \arcsin(P_i(z)),
 $$
 whose Taylor series coefficients through degree $N = 1001$ are computed outward-rounded in `flint.arb_poly` via quadratically convergent Newton iteration for $y = (1 - P_i(z)^2)^{-1/2} \bmod z^N$ followed by term-by-term integration of $P_i'(z) y(z)$. All 30 polynomials belong to three clean families:
-- 2-term degree-3 and small-degree polynomials $\pm(p_1 z - (1 - p_1) z^m)$,
-- 3-term strong-margin polynomials $p_1 z - p_3 z^3 \pm p_m z^m$ ($p_1 + p_3 + p_m = 1$, $m \le 57$),
-- pure scaled monomials $\pm \frac{19}{20} z^m$ (exact closed-form series tail).
+- 3 binomial degree-3 polynomials $p_1 z - (1 - p_1) z^3$ ($p_1 \in \{1/25, 2/25, 49/50\}$),
+- 24 trinomial strong-margin polynomials $p_1 z - p_3 z^3 \pm p_m z^m$ ($p_1 + p_3 + p_m = 1$, $5 \le m \le 65$, including $m = 61$),
+- 3 pure scaled monomials $+\frac{19}{20} z^{17}$, $+\frac{9}{10} z^{65}$, and $-\frac{9}{10} z^{73}$ (exact closed-form series tail).
 
 ---
 
@@ -160,9 +161,9 @@ For each linear component $P_i$ with $\|P_i\|_1 \le 1$, we prove an outward-roun
     = \frac{M_i' R_i}{(N + 2)(R_i^2 - 1)}\,R_i^{-N}.
     $$
 
-Across all 30 linear components, `verify.py` certifies $\min_i R_i = 1.0014443367861534$ and
+Across all 30 linear components, `verify.py` certifies $\min_i R_i = 1.0014443367861534$ (the singular radius $(10/9)^{1/73}$ of the monomial $-\frac{9}{10} z^{73}$, handled via its closed-form series tail rather than annulus bisection) and
 $$
-\mathrm{tail}_{\mathrm{lin}} := \sum_i w_i \sum_{\substack{n > N \\ n\text{ odd}}} |[z^n] H_i(z)| \le 0.000000553906229.
+\mathrm{tail}_{\mathrm{lin}} := \sum_i w_i \sum_{\substack{n > N \\ n\text{ odd}}} |[z^n] H_i(z)| \le 0.00000055390623.
 $$
 
 ---
@@ -180,7 +181,7 @@ where $\phi(u) = e^{-u^2/2}/\sqrt{2\pi}$, we truncate the phase expansion of $e^
 $$
 q_j^{[M_{\mathrm{ph}}]}(s) = \sum_{m=0}^{M_{\mathrm{ph}}} \frac{A(s)^m}{m!}\,q_j^{(m)}(s).
 $$
-Expanding $\frac{1}{m!} A(s)^m = \sum_k r_{m,k} e^{i w_U k s}$ in exact rational arithmetic (`exact_laurent_r_mk`) expresses the Fourier weight $\widetilde V_j(u)$ explicitly as a finite sum of shifted Hermite–Gaussian terms:
+Expanding $\frac{1}{m!} (i A(s))^m = \sum_k r_{m,k} e^{i w_U k s}$ in exact rational arithmetic (`exact_laurent_r_mk`) expresses the Fourier weight $\widetilde V_j(u)$ explicitly as a finite sum of shifted Hermite–Gaussian terms:
 $$
 \widetilde V_j(u) = \sum_{m=0}^{M_{\mathrm{ph}}}\sum_k r_{m,k}\,\frac{(u - w_U k)^{j+m-1}}{\sqrt{j!}}\,\phi(u - w_U k),
 $$
@@ -273,7 +274,7 @@ D^4 \mathcal{H}(a(z), b(z))
 $$
 with $a(z) = P_{G,m}(z)$ and $b(z) = -z$. Each mixed partial $|\partial_a^p \partial_b^s \mathcal{H}(a_0, b_0)|$ (14 pairs $(p, s)$ with $1 \le p+s \le 4$) is bounded by $\frac{\pi}{2}\min\bigl(S_{p,s}(|a_0|),\, D_p(a_0) D_s^{[4]}(b_0)\bigr)$ whenever applicable:
 
-1. **Mixed-energy bounds $S_{p,s}(r)$ (Peng `arXiv:2610.24417v1`, Sec. 4 / App. B):** Define the primary-smoothed function $G_r(w, x) = \mathbb{E}_Z f_G(\sqrt{r}\,w + \sqrt{1-r}\,Z, x) = \operatorname{erf}\!\bigl(\frac{\sqrt{r}\,w + U(S(x))}{\sqrt{2(1-r)}}\bigr)$ and
+1. **Mixed-energy bounds $S_{p,s}(r)$ (Peng `arXiv:2610.24417v1`, Sec. 5 / App. B):** Define the primary-smoothed function $G_r(w, x) = \mathbb{E}_Z f_G(\sqrt{r}\,w + \sqrt{1-r}\,Z, x) = \operatorname{erf}\!\bigl(\frac{\sqrt{r}\,w + U(S(x))}{\sqrt{2(1-r)}}\bigr)$ and
    $$
    S_{p,s}(r) := \sum_{j,\beta} (j)_p (|\beta|)_s r^{j-p} A_{j,\beta}^2
    = r^{-p}\sum_{|\alpha|=s}\frac{s!}{\alpha!}\,\bigl\|\partial_w^p \partial_x^\alpha G_r\bigr\|_2^2.
